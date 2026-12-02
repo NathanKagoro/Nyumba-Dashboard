@@ -14,7 +14,9 @@ Rent paid in advance is spread across the months it covers.
 
 The app is a single `index.html` file with no build step.
 
-- **On GitHub Pages**, you sign in with an email and password and everything is saved to a Supabase database, so the same properties appear on any phone or computer you sign in on. Changes show up on your other devices straight away.
-- Each account can only see its own records. The table and its access rules are in `supabase/schema.sql`.
+- **On GitHub Pages**, everything is saved to a Supabase database, so the same properties appear on any phone or computer. Changes show up on your other devices straight away.
+- The app is set up for one owner and asks only for a password. The first visit asks you to choose it. Behind the scenes it signs in to one fixed account, and only that account can read or change the records.
+- If it ever needs to serve more people, the database already keeps each account's records separate, so adding real sign-up is a change to the sign-in screen only.
+- The table, access rules and setup functions are in `supabase/schema.sql`.
 - Anything saved on a phone before sign-in existed can be moved into the account with the "Move to my account" button.
 - **As a Claude artifact on claude.ai**, the same file uses the artifact's own private database instead.

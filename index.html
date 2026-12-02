@@ -311,7 +311,7 @@ body.signed-out{padding-bottom:24px}
     <button data-v="reports"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span>Reports</button>
   </nav>
   <button class="help" data-act="tour" aria-label="Take the tour" title="Take the tour"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M9.5 9.3a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.3-2.5 3.8"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/></svg><span>Tour</span></button>
-  <button class="acct" id="acctBtn" data-act="account" aria-label="Your account" hidden></button>
+  <button class="acct" id="acctBtn" data-act="account" aria-label="Account and sign out" hidden></button>
 </div></header>
 
 <main id="app"><div class="state">Loading your properties…</div></main>
@@ -395,7 +395,7 @@ document.getElementById("tabs").addEventListener("click",e=>{const b=e.target.cl
 function render(){
   const out=CLOUD&&AUTH.state!=="in";
   document.body.classList.toggle("signed-out",out);
-  const ab=document.getElementById("acctBtn");if(ab){ab.hidden=!CLOUD||out;ab.textContent=(AUTH.email||"?")[0].toUpperCase()}
+  const ab=document.getElementById("acctBtn");if(ab){ab.hidden=!CLOUD||out;ab.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'}
   if(out){app.innerHTML=AUTH.state==="checking"?`<div class="state">Loading…</div>`:authView();return}
   if(S.err){app.innerHTML=`<div class="empty"><h2>Your data isn't available here</h2><p>${esc(S.err)}</p></div>`;return}
   if(!S.ready){app.innerHTML=`<div class="state">${S.slow?"Still trying to reach your data. Check your connection; this page will fill in once it answers.":"Loading your properties…"}</div>`;return}
@@ -403,7 +403,7 @@ function render(){
   const banner=hasSample?`<div class="banner"><span>You're looking at sample data. Clear it before adding your real properties.</span><button class="btn small" data-act="clear-sample">Clear sample data</button></div>`:"";
   const fn={overview:vOverview,properties:vProperties,tenants:vTenants,money:vMoney,reports:vReports}[view];
   const mig=CLOUD&&!S.locations.length&&localCount()?`<div class="banner"><span>This phone has ${localCount()} propert${localCount()===1?"y":"ies"} saved from before you signed in.</span><button class="btn small" data-act="migrate">Move to my account</button></div>`:"";
-  app.innerHTML=mig+banner+fn()+(CLOUD?`<p class="sync ${AUTH.online?"":"off"}"><i></i>${AUTH.online?"Synced to "+esc(AUTH.email):"Offline. Changes will save when you reconnect."}</p>`:"")+(LOCAL?`<p class="local-note">Saved on this device only. Data entered here stays in this browser.</p>`:"");
+  app.innerHTML=mig+banner+fn()+(CLOUD?`<p class="sync ${AUTH.online?"":"off"}"><i></i>${AUTH.online?"Synced":"Offline. Changes will save when you reconnect."}</p>`:"")+(LOCAL?`<p class="local-note">Saved on this device only. Data entered here stays in this browser.</p>`:"");
   if(TOUR.on)setTimeout(placeTour,30);
 }
 
@@ -902,42 +902,50 @@ async function migrateLocal(btn){btn.disabled=true;btn.textContent="Moving…";
     await db.importRows(rows);try{localStorage.setItem("nyumba-moved","1")}catch(e){}toast("Moved to your account");render()}
   catch(x){btn.disabled=false;btn.textContent="Move to my account";toast("Couldn't move your data. Check your connection and try again.")}}
 
-/* sign in */
-const APP_URL=location.origin+location.pathname;
+/* sign in: one owner, password only */
+const OWNER_EMAIL="owner@nyumba-dashboard.app";
+async function checkOwner(){try{const{data,error}=await SB.rpc("owner_exists");if(error)throw error;AUTH.mode=data?"signin":"setup"}
+  catch(e){AUTH.mode="signin"}render()}
 function authView(){const m=AUTH.mode;
-  const T={signin:["Sign in","Sign in"],signup:["Create your account","Create account"],forgot:["Reset your password","Send reset link"],reset:["Choose a new password","Save password"]}[m];
-  return `<div class="auth"><h1>${T[0]}</h1>
-    <p>${m==="forgot"?"We'll email you a link to set a new password.":m==="reset"?"Enter the new password you want to use.":"Your properties are saved to your account, so they show up on any phone or computer you sign in on."}</p>
+  if(m==="checking")return `<div class="state">Loading…</div>`;
+  const setup=m==="setup";
+  return `<div class="auth"><h1>${setup?"Choose your password":"Welcome back"}</h1>
+    <p>${setup?"You'll use this password to open Nyumba Dashboard on any phone or computer.":"Enter your password to open your properties."}</p>
     <form class="card f" id="authForm" novalidate>
-      ${m!=="reset"?`<div class="field"><label for="authEmail">Email</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" value="${esc(AUTH.email)}" required></div>`:""}
-      ${m!=="forgot"?`<div class="field"><label for="authPass">${m==="reset"?"New password":"Password"}</label><input id="authPass" type="password" autocomplete="${m==="signin"?"current-password":"new-password"}" minlength="6" required>${m!=="signin"?`<span class="hint">At least 6 characters</span>`:""}</div>`:""}
+      <div class="field"><label for="authPass">Password</label><input id="authPass" type="password" autocomplete="${setup?"new-password":"current-password"}" required>${setup?`<span class="hint">At least 8 characters</span>`:""}</div>
+      ${setup?`<div class="field"><label for="authPass2">Type it again</label><input id="authPass2" type="password" autocomplete="new-password" required></div>`:""}
       <div class="err" ${AUTH.msg&&AUTH.msg.startsWith("!")?"":"hidden"}>${esc(AUTH.msg.replace(/^!/,""))}</div>
       ${AUTH.msg&&!AUTH.msg.startsWith("!")?`<div class="okmsg">${esc(AUTH.msg)}</div>`:""}
-      <button type="submit" class="btn primary">${T[1]}</button>
+      <button type="submit" class="btn primary">${setup?"Save password":"Open dashboard"}</button>
     </form>
-    <div class="links">${m==="signin"?`<button class="btn link" data-act="auth-mode" data-m="signup">Create an account</button><button class="btn link" data-act="auth-mode" data-m="forgot">Forgot password?</button>`
-      :m==="reset"?"":`<button class="btn link" data-act="auth-mode" data-m="signin">Back to sign in</button>`}</div></div>`}
+    ${setup?"":`<p class="note">Forgot it? Ask Claude to reset it in your Supabase project.</p>`}</div>`}
 document.addEventListener("submit",async e=>{if(e.target.id!=="authForm")return;e.preventDefault();
-  const f=e.target,btn=f.querySelector('[type="submit"]'),email=(f.querySelector("#authEmail")?.value||"").trim(),pass=f.querySelector("#authPass")?.value||"";const m=AUTH.mode;
-  const fail=t=>{AUTH.msg="!"+t;render()};
-  if(m!=="reset"&&!/^\S+@\S+\.\S+$/.test(email))return fail("Enter a valid email address.");
-  if(m!=="forgot"&&pass.length<6)return fail("The password needs at least 6 characters.");
-  AUTH.email=email||AUTH.email;btn.disabled=true;btn.textContent="Please wait…";
+  const f=e.target,btn=f.querySelector('[type="submit"]'),pass=f.querySelector("#authPass").value,pass2=f.querySelector("#authPass2")?.value;const m=AUTH.mode;
+  const fail=t=>{AUTH.msg="!"+t;render();setTimeout(()=>document.getElementById("authPass")?.focus(),0)};
+  if(!pass)return fail("Enter your password.");
+  if(m==="setup"){if(pass.length<8)return fail("Use at least 8 characters.");if(pass!==pass2)return fail("The two passwords don't match.")}
+  btn.disabled=true;btn.textContent="Please wait…";
   try{
-    if(m==="signin"){const{error}=await SB.auth.signInWithPassword({email,password:pass});
-      if(error)return fail(/confirm/i.test(error.message)?"Confirm your email first. Open the link we sent you, then sign in.":/invalid/i.test(error.message)?"That email and password don't match.":error.message)}
-    else if(m==="signup"){const{data,error}=await SB.auth.signUp({email,password:pass,options:{emailRedirectTo:APP_URL}});
-      if(error)return fail(/registered|exists/i.test(error.message)?"There's already an account with that email. Sign in instead.":error.message);
-      if(!data.session){AUTH.mode="signin";AUTH.msg="We sent a confirmation link to "+email+". Open it, then sign in here.";render()}}
-    else if(m==="forgot"){const{error}=await SB.auth.resetPasswordForEmail(email,{redirectTo:APP_URL});if(error)return fail(error.message);
-      AUTH.mode="signin";AUTH.msg="If that email has an account, a reset link is on its way.";render()}
-    else if(m==="reset"){const{error}=await SB.auth.updateUser({password:pass});if(error)return fail(error.message);
-      AUTH.mode="signin";AUTH.msg="";AUTH.state="in";toast("Password updated");render()}
+    if(m==="setup"){const{data,error}=await SB.rpc("setup_owner",{new_password:pass});if(error)return fail("Couldn't save the password. Try again.");
+      if(data===false){AUTH.mode="signin";AUTH.msg="!A password has already been set. Enter it to continue.";render();return}}
+    const{error}=await SB.auth.signInWithPassword({email:OWNER_EMAIL,password:pass});
+    if(error)return fail(/invalid/i.test(error.message)?"That password isn't right.":/rate|many/i.test(error.message)?"Too many tries. Wait a few minutes and try again.":error.message);
   }catch(x){fail("Couldn't reach the server. Check your connection and try again.")}
 });
-function sheetAccount(){openSheet("Your account","Signed in",`<section class="panel"><dl class="kv"><dt>Email</dt><dd>${esc(AUTH.email)}</dd><dt>Sync</dt><dd>${AUTH.online?"Up to date":"Offline"}</dd></dl>
-  <p class="note">Sign in with this email on any phone or computer to see the same properties.</p></section>
+function sheetAccount(){openSheet("Account","Nyumba Dashboard",`<section class="panel"><dl class="kv"><dt>Sync</dt><dd>${AUTH.online?"Up to date":"Offline"}</dd></dl>
+  <p class="note">Open the site on any phone or computer and enter your password to see the same properties.</p></section>
+  <section class="panel"><h3>Change password</h3><form class="f" id="pwForm" novalidate>
+    <div class="field"><label for="newPass">New password</label><input id="newPass" type="password" autocomplete="new-password"><span class="hint">At least 8 characters</span></div>
+    <div class="field"><label for="newPass2">Type it again</label><input id="newPass2" type="password" autocomplete="new-password"></div>
+    <div class="err" id="pwErr" hidden></div><div><button type="submit" class="btn">Change password</button></div></form></section>
   <div><button class="btn danger" data-act="signout">Sign out</button></div>`)}
+document.addEventListener("submit",async e=>{if(e.target.id!=="pwForm")return;e.preventDefault();
+  const a=document.getElementById("newPass").value,b2=document.getElementById("newPass2").value,err=document.getElementById("pwErr"),btn=e.target.querySelector("button");
+  const fail=t=>{err.textContent=t;err.hidden=false};err.hidden=true;
+  if(a.length<8)return fail("Use at least 8 characters.");if(a!==b2)return fail("The two passwords don't match.");
+  btn.disabled=true;try{const{error}=await SB.auth.updateUser({password:a});if(error)throw error;closeSheet();toast("Password changed")}
+  catch(x){btn.disabled=false;fail(/different/i.test(x.message||"")?"That's already your password.":"Couldn't change it. Try again.")}
+});
 async function signOut(b){b.disabled=true;try{await SB.auth.signOut()}catch(e){}location.reload()}
 
 /* ---------- boot ---------- */
@@ -961,15 +969,12 @@ render();
   if(!window.supabase||!window.supabase.createClient){S.err="Couldn't reach the online database. Check your internet connection and reload the page.";render();return}
   CLOUD=true;
   SB=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+  AUTH.mode="checking";
   SB.auth.onAuthStateChange((ev,session)=>{setTimeout(()=>{
-    if(ev==="PASSWORD_RECOVERY"){AUTH.mode="reset";AUTH.state="out";AUTH.msg="";render();return}
     const u=session&&session.user;
-    if(u){AUTH.email=u.email||AUTH.email;
-      if(!AUTH.uid){AUTH.uid=u.id;db=makeCloudDB(SB,u.id);startData()}
-      else if(AUTH.uid!==u.id){location.reload();return}
-      if(AUTH.mode!=="reset"){AUTH.state="in";AUTH.msg=""}
-      render();
-    }else{if(AUTH.uid){location.reload();return}AUTH.state="out";render()}
+    if(u){if(!AUTH.uid){AUTH.uid=u.id;db=makeCloudDB(SB,u.id);startData()}else if(AUTH.uid!==u.id){location.reload();return}
+      AUTH.state="in";AUTH.msg="";render()}
+    else{if(AUTH.uid){location.reload();return}AUTH.state="out";checkOwner()}
   },0)});
 })();
 })();
