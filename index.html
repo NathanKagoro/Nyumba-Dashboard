@@ -246,6 +246,20 @@ form.f{display:grid;gap:14px}
 .tour-nav .row{gap:8px}
 .local-note{font-size:12.5px;color:var(--muted);text-align:center;margin:0}
 
+/* ---- Sign in ---- */
+.acct{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;border:1px solid var(--bar-line);background:var(--accent-soft);color:var(--accent);font-family:var(--f-display);font-weight:700;cursor:pointer;flex:none;margin-left:8px}
+body.signed-out nav.tabs,body.signed-out .fab,body.signed-out .help,body.signed-out .acct{display:none!important}
+body.signed-out{padding-bottom:24px}
+.auth{max-width:420px;width:100%;margin:8px auto 0;display:grid;gap:16px}
+.auth .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:18px;display:grid;gap:14px}
+.auth p{margin:0;color:var(--muted)}
+.auth .btn.primary{width:100%}
+.auth .links{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.okmsg{background:var(--ok-soft);color:var(--ink);border-radius:10px;padding:10px 12px;font-size:14px}
+.sync{display:flex;align-items:center;gap:8px;justify-content:center;font-size:12.5px;color:var(--muted);margin:0}
+.sync i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.sync.off i{background:var(--saffron)}
+
 /* ---- Wider screens ---- */
 @media (min-width:600px){
   .figures{grid-template-columns:repeat(3,1fr)}
@@ -297,6 +311,7 @@ form.f{display:grid;gap:14px}
     <button data-v="reports"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span>Reports</button>
   </nav>
   <button class="help" data-act="tour" aria-label="Take the tour" title="Take the tour"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M9.5 9.3a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.3-2.5 3.8"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/></svg><span>Tour</span></button>
+  <button class="acct" id="acctBtn" data-act="account" aria-label="Your account" hidden></button>
 </div></header>
 
 <main id="app"><div class="state">Loading your properties…</div></main>
@@ -304,10 +319,15 @@ form.f{display:grid;gap:14px}
 <div id="modal"></div>
 <div id="toast" class="toast" hidden></div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
 <script>
 (function(){
 "use strict";
 const S={locations:[],units:[],tenants:[],payments:[],costs:[],settings:{usdRate:2500},ready:false,slow:false,err:null};
+const SB_URL="https://vuyvsdamrbqfdweguskv.supabase.co";
+const SB_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ1eXZzZGFtcmJxZmR3ZWd1c2t2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxOTAxNDIsImV4cCI6MjExMTc2NjE0Mn0.CNbFL1Px49ux83A-mZ2BnrPCJFLimC3tMTqqlqVbnVo";
+const AUTH={state:"checking",mode:"signin",uid:null,email:"",msg:"",online:true};
+let SB=null, CLOUD=false;
 let db=null, LOCAL=false, view="overview", moneyTab="all", reportYear=new Date().getFullYear(), canWrite=true;
 const app=document.getElementById("app"), modal=document.getElementById("modal");
 const COLS=["locations","units","tenants","payments","costs"];
@@ -373,12 +393,17 @@ function setView(v){view=v;document.querySelectorAll("#tabs button").forEach(b=>
 document.getElementById("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(b)setView(b.dataset.v)});
 
 function render(){
+  const out=CLOUD&&AUTH.state!=="in";
+  document.body.classList.toggle("signed-out",out);
+  const ab=document.getElementById("acctBtn");if(ab){ab.hidden=!CLOUD||out;ab.textContent=(AUTH.email||"?")[0].toUpperCase()}
+  if(out){app.innerHTML=AUTH.state==="checking"?`<div class="state">Loading…</div>`:authView();return}
   if(S.err){app.innerHTML=`<div class="empty"><h2>Your data isn't available here</h2><p>${esc(S.err)}</p></div>`;return}
   if(!S.ready){app.innerHTML=`<div class="state">${S.slow?"Still trying to reach your data. Check your connection; this page will fill in once it answers.":"Loading your properties…"}</div>`;return}
   const hasSample=COLS.some(c=>S[c].some(x=>x.sample));
   const banner=hasSample?`<div class="banner"><span>You're looking at sample data. Clear it before adding your real properties.</span><button class="btn small" data-act="clear-sample">Clear sample data</button></div>`:"";
   const fn={overview:vOverview,properties:vProperties,tenants:vTenants,money:vMoney,reports:vReports}[view];
-  app.innerHTML=banner+fn()+(LOCAL?`<p class="local-note">Saved on this device only. Data entered here stays in this browser.</p>`:"");
+  const mig=CLOUD&&!S.locations.length&&localCount()?`<div class="banner"><span>This phone has ${localCount()} propert${localCount()===1?"y":"ies"} saved from before you signed in.</span><button class="btn small" data-act="migrate">Move to my account</button></div>`:"";
+  app.innerHTML=mig+banner+fn()+(CLOUD?`<p class="sync ${AUTH.online?"":"off"}"><i></i>${AUTH.online?"Synced to "+esc(AUTH.email):"Offline. Changes will save when you reconnect."}</p>`:"")+(LOCAL?`<p class="local-note">Saved on this device only. Data entered here stays in this browser.</p>`:"");
   if(TOUR.on)setTimeout(placeTour,30);
 }
 
@@ -725,6 +750,7 @@ document.addEventListener("click",async e=>{
     case"add-tenant":sheetTenant(null,b.dataset.unit);break;case"edit-tenant":sheetTenant(id);break;case"tenant":sheetTenantDetail(id);break;
     case"pay":sheetPayment(null,id);break;case"edit-payment":sheetPayment(id);break;
     case"add-cost":sheetCost(null,{unitId:b.dataset.unit});break;case"edit-cost":sheetCost(id);break;
+    case"account":sheetAccount();break;case"signout":signOut(b);break;case"auth-mode":AUTH.mode=b.dataset.m;AUTH.msg="";render();break;case"migrate":migrateLocal(b);break;
     case"quick":sheetQuick();break;case"tour":startTour();break;case"tour-next":tourGo(1);break;case"tour-back":tourGo(-1);break;case"tour-end":endTour();break;case"add-property":sheetLocation();break;case"go-reports":setView("reports");break;
     case"mtab":moneyTab=b.dataset.t;render();break;case"year":reportYear=+b.dataset.y;render();break;
     case"load-sample":loadSample(b);break;case"clear-sample":clearSample(b);break;
@@ -769,7 +795,7 @@ async function loadSample(btn){btn=btn||{};btn.disabled=true;btn.textContent="Ad
   }catch(x){btn.disabled=false;btn.textContent="Just load sample data";toast("Couldn't add sample data. Try again.");return false}
 }
 async function clearSample(btn){btn.disabled=true;btn.textContent="Clearing…";
-  try{for(const c of COLS)for(const x of S[c].filter(x=>x.sample))await db.collection(c).doc(x.id).delete();toast("Sample data cleared")}
+  try{if(db.clearSample)await db.clearSample();else for(const c of COLS)for(const x of S[c].filter(x=>x.sample))await db.collection(c).doc(x.id).delete();toast("Sample data cleared")}
   catch(x){btn.disabled=false;btn.textContent="Clear sample data";toast("Couldn't clear everything. Try again.")}}
 
 
@@ -832,19 +858,119 @@ function makeLocalDB(){
     onSnapshot:next=>{const f=()=>{const o=data[c]||{};next({docs:Object.keys(o).map(k=>sd(k,o[k])),metadata:meta})};subs.add(f);setTimeout(f,0);return()=>subs.delete(f)}});
   return{collection:coll,doc:p=>{const[c,id]=p.split("/");return docRef(c,id)}};
 }
+
+/* ---------- online database (Supabase) ---------- */
+function makeCloudDB(sb,uid){
+  const store={},loaded={},subs={};
+  const emit=c=>(subs[c]||[]).forEach(f=>f());
+  const newId=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36);
+  async function load(c){const{data,error}=await sb.from("records").select("id,data").eq("collection",c);if(error)throw error;
+    store[c]={};data.forEach(r=>store[c][r.id]=r.data);loaded[c]=true;emit(c)}
+  const reloadAll=()=>Object.keys(loaded).forEach(c=>load(c).catch(()=>{}));
+  let first=true;
+  sb.channel("records-"+uid).on("postgres_changes",{event:"*",schema:"public",table:"records",filter:"owner=eq."+uid},p=>{
+    const r=p.eventType==="DELETE"?p.old:p.new;if(!r||!r.collection)return;const c=r.collection;store[c]=store[c]||{};
+    if(p.eventType==="DELETE")delete store[c][r.id];else store[c][r.id]=r.data;emit(c)})
+    .subscribe(st=>{if(st==="SUBSCRIBED"){if(!first)reloadAll();first=false;setOnline(true)}else if(st==="CHANNEL_ERROR"||st==="TIMED_OUT"||st==="CLOSED")setOnline(false)});
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")reloadAll()});
+  addEventListener("online",()=>{setOnline(true);reloadAll()});addEventListener("offline",()=>setOnline(false));
+  const docRef=(c,id)=>({id,
+    set:async d=>{const prev=store[c]&&store[c][id];(store[c]=store[c]||{})[id]=d;emit(c);
+      const{error}=await sb.from("records").upsert({owner:uid,id,collection:c,data:d},{onConflict:"owner,id"});
+      if(error){if(prev)store[c][id]=prev;else delete store[c][id];emit(c);throw error}},
+    delete:async()=>{const prev=store[c]&&store[c][id];if(prev){delete store[c][id];emit(c)}
+      const{error}=await sb.from("records").delete().eq("owner",uid).eq("id",id);
+      if(error){if(prev){store[c][id]=prev;emit(c)}throw error}},
+    onSnapshot:(next,err)=>{const f=()=>{if(loaded[c]){const d=store[c][id];next({id,exists:!!d,data:()=>d,metadata:{fromCache:false}})}};
+      (subs[c]=subs[c]||[]).push(f);load(c).catch(err);return()=>{}}});
+  return{
+    collection:c=>({doc:id=>docRef(c,id||newId()),add:async d=>{const id=newId();await docRef(c,id).set(d);return{id}},
+      onSnapshot:(next,err)=>{const f=()=>{if(loaded[c])next({docs:Object.entries(store[c]).map(([id,d])=>({id,data:()=>d})),metadata:{fromCache:false}})};
+        (subs[c]=subs[c]||[]).push(f);load(c).catch(err);return()=>{}}}),
+    doc:p=>{const[c,id]=p.split("/");return docRef(c,id)},
+    clearSample:async()=>{const{error}=await sb.from("records").delete().eq("owner",uid).eq("data->>sample","true");if(error)throw error;await Promise.all(Object.keys(loaded).map(load))},
+    importRows:async rows=>{for(let i=0;i<rows.length;i+=200){const{error}=await sb.from("records").upsert(rows.slice(i,i+200).map(r=>({owner:uid,...r})),{onConflict:"owner,id"});if(error)throw error}await Promise.all(Object.keys(loaded).map(load))}
+  };
+}
+function setOnline(v){if(AUTH.online!==v){AUTH.online=v;if(S.ready)render()}}
+
+/* data saved on this phone before sign-in existed */
+function localData(){try{return JSON.parse(localStorage.getItem("nyumba-data-v1")||"{}")||{}}catch(e){return{}}}
+function localCount(){try{if(localStorage.getItem("nyumba-moved")==="1")return 0}catch(e){return 0}const d=localData();return Object.values(d.locations||{}).filter(l=>!l.sample).length}
+async function migrateLocal(btn){btn.disabled=true;btn.textContent="Moving…";
+  try{const d=localData(),rows=[];COLS.forEach(c=>Object.entries(d[c]||{}).forEach(([id,v])=>{if(!v.sample)rows.push({id,collection:c,data:v})}));
+    await db.importRows(rows);try{localStorage.setItem("nyumba-moved","1")}catch(e){}toast("Moved to your account");render()}
+  catch(x){btn.disabled=false;btn.textContent="Move to my account";toast("Couldn't move your data. Check your connection and try again.")}}
+
+/* sign in */
+const APP_URL=location.origin+location.pathname;
+function authView(){const m=AUTH.mode;
+  const T={signin:["Sign in","Sign in"],signup:["Create your account","Create account"],forgot:["Reset your password","Send reset link"],reset:["Choose a new password","Save password"]}[m];
+  return `<div class="auth"><h1>${T[0]}</h1>
+    <p>${m==="forgot"?"We'll email you a link to set a new password.":m==="reset"?"Enter the new password you want to use.":"Your properties are saved to your account, so they show up on any phone or computer you sign in on."}</p>
+    <form class="card f" id="authForm" novalidate>
+      ${m!=="reset"?`<div class="field"><label for="authEmail">Email</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" value="${esc(AUTH.email)}" required></div>`:""}
+      ${m!=="forgot"?`<div class="field"><label for="authPass">${m==="reset"?"New password":"Password"}</label><input id="authPass" type="password" autocomplete="${m==="signin"?"current-password":"new-password"}" minlength="6" required>${m!=="signin"?`<span class="hint">At least 6 characters</span>`:""}</div>`:""}
+      <div class="err" ${AUTH.msg&&AUTH.msg.startsWith("!")?"":"hidden"}>${esc(AUTH.msg.replace(/^!/,""))}</div>
+      ${AUTH.msg&&!AUTH.msg.startsWith("!")?`<div class="okmsg">${esc(AUTH.msg)}</div>`:""}
+      <button type="submit" class="btn primary">${T[1]}</button>
+    </form>
+    <div class="links">${m==="signin"?`<button class="btn link" data-act="auth-mode" data-m="signup">Create an account</button><button class="btn link" data-act="auth-mode" data-m="forgot">Forgot password?</button>`
+      :m==="reset"?"":`<button class="btn link" data-act="auth-mode" data-m="signin">Back to sign in</button>`}</div></div>`}
+document.addEventListener("submit",async e=>{if(e.target.id!=="authForm")return;e.preventDefault();
+  const f=e.target,btn=f.querySelector('[type="submit"]'),email=(f.querySelector("#authEmail")?.value||"").trim(),pass=f.querySelector("#authPass")?.value||"";const m=AUTH.mode;
+  const fail=t=>{AUTH.msg="!"+t;render()};
+  if(m!=="reset"&&!/^\S+@\S+\.\S+$/.test(email))return fail("Enter a valid email address.");
+  if(m!=="forgot"&&pass.length<6)return fail("The password needs at least 6 characters.");
+  AUTH.email=email||AUTH.email;btn.disabled=true;btn.textContent="Please wait…";
+  try{
+    if(m==="signin"){const{error}=await SB.auth.signInWithPassword({email,password:pass});
+      if(error)return fail(/confirm/i.test(error.message)?"Confirm your email first. Open the link we sent you, then sign in.":/invalid/i.test(error.message)?"That email and password don't match.":error.message)}
+    else if(m==="signup"){const{data,error}=await SB.auth.signUp({email,password:pass,options:{emailRedirectTo:APP_URL}});
+      if(error)return fail(/registered|exists/i.test(error.message)?"There's already an account with that email. Sign in instead.":error.message);
+      if(!data.session){AUTH.mode="signin";AUTH.msg="We sent a confirmation link to "+email+". Open it, then sign in here.";render()}}
+    else if(m==="forgot"){const{error}=await SB.auth.resetPasswordForEmail(email,{redirectTo:APP_URL});if(error)return fail(error.message);
+      AUTH.mode="signin";AUTH.msg="If that email has an account, a reset link is on its way.";render()}
+    else if(m==="reset"){const{error}=await SB.auth.updateUser({password:pass});if(error)return fail(error.message);
+      AUTH.mode="signin";AUTH.msg="";AUTH.state="in";toast("Password updated");render()}
+  }catch(x){fail("Couldn't reach the server. Check your connection and try again.")}
+});
+function sheetAccount(){openSheet("Your account","Signed in",`<section class="panel"><dl class="kv"><dt>Email</dt><dd>${esc(AUTH.email)}</dd><dt>Sync</dt><dd>${AUTH.online?"Up to date":"Offline"}</dd></dl>
+  <p class="note">Sign in with this email on any phone or computer to see the same properties.</p></section>
+  <div><button class="btn danger" data-act="signout">Sign out</button></div>`)}
+async function signOut(b){b.disabled=true;try{await SB.auth.signOut()}catch(e){}location.reload()}
+
 /* ---------- boot ---------- */
-render();
-(async()=>{
+function startData(){
   const timer=setTimeout(()=>{if(!S.ready){S.slow=true;render()}},10000);
-  for(let n=0;n<10&&!(window.claude&&typeof window.claude.use==="function");n++)await new Promise(r=>setTimeout(r,150));
-  if(!window.claude||typeof window.claude.use!=="function"){db=makeLocalDB();LOCAL=true}
-  else{try{db=await window.claude.use("db")}catch(e){db=null}}
-  if(!db){clearTimeout(timer);S.err="Open this page on claude.ai while signed in to see and edit your properties.";render();return}
-  if(!LOCAL)try{const user=await window.claude.use("user");if(user){const c=await user.canEdit();canWrite=c!==false}}catch(e){}
-  const seen=new Set();const fail=e=>{clearTimeout(timer);if(!S.ready){S.err="Your data couldn't be loaded ("+(e&&e.code||"error")+"). Reload the page to try again.";render()}};
+  const seen=new Set();const fail=e=>{clearTimeout(timer);if(!S.ready){S.err="Your data couldn't be loaded ("+(e&&(e.code||e.message)||"error")+"). Reload the page to try again.";render()}};
   const done=k=>{seen.add(k);if(seen.size===COLS.length+1&&!S.ready){S.ready=true;clearTimeout(timer)}render()};
   COLS.forEach(c=>db.collection(c).onSnapshot(snap=>{S[c]=snap.docs.map(d=>({id:d.id,...d.data()}));if(!snap.metadata.fromCache||S.ready)done(c);else render()},fail));
   db.doc("settings/main").onSnapshot(s=>{if(s.exists)S.settings={...S.settings,...s.data()};if(!s.metadata.fromCache||S.ready)done("settings");else render()},fail);
+}
+render();
+(async()=>{
+  const onWeb=!/claude\.ai$|claudeusercontent\.com$|claude\.site$/.test(location.hostname);
+  if(!onWeb)for(let n=0;n<10&&!(window.claude&&typeof window.claude.use==="function");n++)await new Promise(r=>setTimeout(r,150));
+  if(window.claude&&typeof window.claude.use==="function"){
+    try{db=await window.claude.use("db")}catch(e){db=null}
+    if(!db){S.err="Open this page on claude.ai while signed in to see and edit your properties.";render();return}
+    try{const user=await window.claude.use("user");if(user){const c=await user.canEdit();canWrite=c!==false}}catch(e){}
+    startData();return;
+  }
+  if(!window.supabase||!window.supabase.createClient){S.err="Couldn't reach the online database. Check your internet connection and reload the page.";render();return}
+  CLOUD=true;
+  SB=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+  SB.auth.onAuthStateChange((ev,session)=>{setTimeout(()=>{
+    if(ev==="PASSWORD_RECOVERY"){AUTH.mode="reset";AUTH.state="out";AUTH.msg="";render();return}
+    const u=session&&session.user;
+    if(u){AUTH.email=u.email||AUTH.email;
+      if(!AUTH.uid){AUTH.uid=u.id;db=makeCloudDB(SB,u.id);startData()}
+      else if(AUTH.uid!==u.id){location.reload();return}
+      if(AUTH.mode!=="reset"){AUTH.state="in";AUTH.msg=""}
+      render();
+    }else{if(AUTH.uid){location.reload();return}AUTH.state="out";render()}
+  },0)});
 })();
 })();
 </script>

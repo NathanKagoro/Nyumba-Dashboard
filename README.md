@@ -14,5 +14,7 @@ Rent paid in advance is spread across the months it covers.
 
 The app is a single `index.html` file with no build step.
 
-- **On GitHub Pages**, data is saved in the browser's local storage. It stays on that device and in that browser only, and clearing the browser's site data erases it.
-- **As a Claude artifact on claude.ai**, the same file uses the artifact's private database, which keeps data across devices.
+- **On GitHub Pages**, you sign in with an email and password and everything is saved to a Supabase database, so the same properties appear on any phone or computer you sign in on. Changes show up on your other devices straight away.
+- Each account can only see its own records. The table and its access rules are in `supabase/schema.sql`.
+- Anything saved on a phone before sign-in existed can be moved into the account with the "Move to my account" button.
+- **As a Claude artifact on claude.ai**, the same file uses the artifact's own private database instead.
