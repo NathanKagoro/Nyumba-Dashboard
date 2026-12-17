@@ -385,6 +385,12 @@ function monthTotals(m){
   for(const x of S.costs){if(mIdx(x.date)===m)costs+=toTZS(num(x.amount),x.currency||"TZS")}
   return{expected,earned,cash,costs,wht,net:earned-costs};
 }
+function costShare(x,u){
+  if(x.unitId)return x.unitId===u.id?num(x.amount):0;
+  if(x.split!=="even"||x.locationId!==u.locationId)return 0;
+  const n=S.units.filter(v=>v.locationId===x.locationId).length;return n?num(x.amount)/n:0;
+}
+function splitCount(x){return S.units.filter(v=>v.locationId===x.locationId).length}
 function locOf(u){return byId("locations",u.locationId)}
 function unitName(u){if(!u)return"—";const l=locOf(u);return(l?l.name+" · ":"")+u.label}
 
@@ -519,7 +525,7 @@ function vMoney(){
   if(moneyTab!=="costs")S.payments.forEach(p=>{const t=byId("tenants",p.tenantId);items.push({date:p.date||"",kind:"in",amt:num(p.amount),act:"edit-payment",id:p.id,
     title:"Rent · "+(t?.name||"Removed tenant"),sub:[unitName(byId("units",p.unitId)),p.method,p.ref,p.note].filter(Boolean).join(" · ")})});
   if(moneyTab!=="payments")S.costs.forEach(x=>items.push({date:x.date||"",kind:"out",amt:num(x.amount),act:"edit-cost",id:x.id,
-    title:x.category||"Cost",sub:[x.unitId?unitName(byId("units",x.unitId)):(byId("locations",x.locationId)?.name||"")+" (whole property)",x.note].filter(Boolean).join(" · ")}));
+    title:x.category||"Cost",sub:[x.unitId?unitName(byId("units",x.unitId)):(byId("locations",x.locationId)?.name||"")+(x.split==="even"&&splitCount(x)?" (split across "+splitCount(x)+" apartments)":" (whole property)"),x.note].filter(Boolean).join(" · ")}));
   items.sort((a,b)=>b.date.localeCompare(a.date));
   const groups=[];items.forEach(it=>{const k=it.date.slice(0,7);let g=groups[groups.length-1];if(!g||g.k!==k){g={k,items:[],in:0,out:0};groups.push(g)}g.items.push(it);g[it.kind]+=it.amt});
   const m=curM(),T=monthTotals(m);
@@ -550,7 +556,7 @@ function vReports(){
   });
   const unitRows=S.units.map(u=>{let earned=0,costs=0;
     S.tenants.filter(t=>t.unitId===u.id).forEach(t=>{const k=tenantCalc(t);months.forEach(m=>earned+=toTZS(earnedInMonth(t,m,k),t.currency))});
-    S.costs.filter(x=>x.unitId===u.id&&Math.floor(mIdx(x.date)/12)===y).forEach(x=>costs+=toTZS(num(x.amount),x.currency||"TZS"));
+    S.costs.filter(x=>Math.floor(mIdx(x.date)/12)===y).forEach(x=>costs+=costShare(x,u));
     return{u,earned,costs,net:earned-costs}}).sort((a,b)=>b.net-a.net);
   const years=new Set([new Date().getFullYear()]);S.payments.forEach(p=>p.date&&years.add(+p.date.slice(0,4)));S.costs.forEach(p=>p.date&&years.add(+p.date.slice(0,4)));S.tenants.forEach(t=>t.start&&years.add(+t.start.slice(0,4)));
   return `<div class="spread"><div><div class="eyebrow">All amounts in TSh</div><h1>Reports ${y}</h1></div>
@@ -572,6 +578,7 @@ function vReports(){
   <div class="tbl-wrap"><table><thead><tr><th>Apartment</th><th class="r">Earned</th><th class="r">Costs</th><th class="r">Net</th></tr></thead><tbody>
   ${unitRows.map(r=>`<tr class="click" data-act="unit" data-id="${r.u.id}"><td>${esc(unitName(r.u))}</td><td class="r num">${money(r.earned,"TZS",{short:1})}</td><td class="r num">${money(r.costs,"TZS",{short:1})}</td><td class="r num"><b>${money(r.net,"TZS",{short:1})}</b></td></tr>`).join("")}
   </tbody></table></div>
+  <p class="note">Whole-property costs set to split evenly are shared equally between that property's apartments. Other whole-property costs only count in the property totals.</p>
   <h2>Monthly detail</h2>
   <div class="tbl-wrap"><table><thead><tr><th>Month</th><th class="r">Expected</th><th class="r">Earned</th><th class="r">Cash received</th><th class="r">Costs</th><th class="r">Net</th></tr></thead><tbody>
   ${data.map(d=>`<tr><td>${MON[d.m%12]}</td><td class="r num">${money(d.expected,"TZS",{short:1})}</td><td class="r num">${money(d.earned,"TZS",{short:1})}</td><td class="r num">${money(d.cash,"TZS",{short:1})}</td><td class="r num">${money(d.costs,"TZS",{short:1})}</td><td class="r num"><b>${money(d.net,"TZS",{short:1})}</b></td></tr>`).join("")}
@@ -686,13 +693,21 @@ function sheetPayment(id,tenantId){const p=id?byId("payments",id):null;
 function sheetCost(id,preset={}){const x=id?byId("costs",id):null;
   const opts=[];S.locations.forEach(l=>{opts.push(["L:"+l.id,l.name+" (whole property)"]);S.units.filter(u=>u.locationId===l.id).forEach(u=>opts.push(["U:"+u.id,"  "+l.name+" · "+u.label]))});
   const tgt=x?(x.unitId?"U:"+x.unitId:"L:"+x.locationId):(preset.unitId?"U:"+preset.unitId:opts[0]?.[0]);
-  formSheet({title:x?"Edit cost":"Add cost",eyebrow:"Money out",values:{...(x||{date:today(),currency:"TZS",category:COST_CATS[0]}),target:tgt},
-    fields:[{id:"target",label:"For",type:"select",opts,req:1,full:1},{id:"category",label:"Category",type:"select",opts:COST_CATS},
+  formSheet({title:x?"Edit cost":"Add cost",eyebrow:"Money out",values:{...(x||{date:today(),currency:"TZS",category:COST_CATS[0],split:"even"}),target:tgt,split:x?(x.split||"none"):"even"},
+    fields:[{id:"target",label:"For",type:"select",opts,req:1,full:1},
+      {id:"split",label:"Share between apartments",type:"select",opts:[["even","Split evenly across its apartments"],["none","Keep at property level"]],full:1},
+      {id:"category",label:"Category",type:"select",opts:COST_CATS},
       {id:"date",label:"Date paid",type:"date",req:1},{id:"amount",label:"Amount (TSh)",type:"money",req:1},
       {id:"note",label:"Note",type:"textarea",full:1,ph:"What was it for, who was paid"}],
-    onSave:async v=>{const[k,tid]=v.target.split(":");delete v.target;if(k==="U"){v.unitId=tid;v.locationId=byId("units",tid)?.locationId||""}else{v.unitId="";v.locationId=tid}
+    onSave:async v=>{const[k,tid]=v.target.split(":");delete v.target;if(k==="U"){v.unitId=tid;v.locationId=byId("units",tid)?.locationId||"";v.split=""}else{v.unitId="";v.locationId=tid;if(v.split!=="even")v.split=""}
       await put("costs",id,v);return id?"Cost updated":"Cost added"},
     onDelete:x&&{run:()=>del("costs",id),done:"Cost deleted"}});
+  const form=modal.querySelector("form");if(!form)return;
+  const sel=form.elements.split,wrap=sel.closest(".field"),hint=document.createElement("span");hint.className="hint";wrap.appendChild(hint);
+  const upd=()=>{const[k,tid]=form.elements.target.value.split(":");wrap.hidden=k!=="L";if(k!=="L")return;
+    const n=S.units.filter(u=>u.locationId===tid).length,a=num(form.elements.amount.value);
+    hint.textContent=sel.value!=="even"?"Counts in the property total only.":!n?"This property has no apartments yet.":a?`${money(a/n)} for each of its ${n} apartments`:`Shared between its ${n} apartments`};
+  form.elements.target.addEventListener("change",upd);sel.addEventListener("change",upd);form.elements.amount.addEventListener("input",upd);upd();
 }
 
 function sheetQuick(){
@@ -710,7 +725,7 @@ function sheetQuick(){
 function sheetUnitDetail(id){const u=byId("units",id);if(!u)return;const st=unitState(u);const t=st.t;
   const past=S.tenants.filter(x=>x.unitId===id&&x.active===false).sort((a,b)=>(b.start||"").localeCompare(a.start||""));
   const pays=S.payments.filter(p=>p.unitId===id).sort((a,b)=>(b.date||"").localeCompare(a.date||"")).slice(0,8);
-  const costs=S.costs.filter(c=>c.unitId===id).sort((a,b)=>(b.date||"").localeCompare(a.date||"")).slice(0,6);
+  const costs=S.costs.filter(c=>costShare(c,u)>0).sort((a,b)=>(b.date||"").localeCompare(a.date||"")).slice(0,8);
   openSheet(u.label,(locOf(u)?.name||"")+" · "+(u.type||""),`
     <div class="row"><span class="pill ${st.cls}">${esc(st.label)}</span><span class="muted">Asking ${money(num(u.rent),u.currency)}/month</span></div>
     <section class="panel"><div class="spread"><h3>Current tenant</h3>${t?`<button class="btn small" data-act="tenant" data-id="${t.id}">Open</button>`:""}</div>
@@ -718,7 +733,7 @@ function sheetUnitDetail(id){const u=byId("units",id);if(!u)return;const st=unit
       <div class="row"><button class="btn primary small" data-act="pay" data-id="${t.id}">Record payment</button></div>`
       :`<p class="muted" style="margin:0">No one is living here.</p><div><button class="btn primary small" data-act="add-tenant" data-unit="${u.id}">Add tenant</button></div>`}</section>
     <section class="panel"><h3>Recent payments</h3>${pays.length?`<div class="timeline">${pays.map(p=>`<div class="tl"><span>${fDate(p.date)} · ${esc(byId("tenants",p.tenantId)?.name||"")}</span><span class="num">${money(num(p.amount),p.currency||"TZS")}</span></div>`).join("")}</div>`:`<p class="muted" style="margin:0">None yet.</p>`}</section>
-    <section class="panel"><div class="spread"><h3>Costs</h3><button class="btn small" data-act="add-cost" data-unit="${u.id}">Add cost</button></div>${costs.length?`<div class="timeline">${costs.map(c=>`<div class="tl"><span>${fDate(c.date)} · ${esc(c.category)}</span><span class="num">${money(num(c.amount),c.currency)}</span></div>`).join("")}</div>`:`<p class="muted" style="margin:0">None recorded.</p>`}</section>
+    <section class="panel"><div class="spread"><h3>Costs</h3><button class="btn small" data-act="add-cost" data-unit="${u.id}">Add cost</button></div>${costs.length?`<div class="timeline">${costs.map(c=>`<div class="tl"><span>${fDate(c.date)} · ${esc(c.category)}${c.unitId?"":` <span class="muted">· share of ${money(num(c.amount))}</span>`}</span><span class="num">${money(costShare(c,u))}</span></div>`).join("")}</div>`:`<p class="muted" style="margin:0">None recorded.</p>`}</section>
     ${past.length?`<section class="panel"><h3>Past tenants</h3><div class="timeline">${past.map(p=>`<div class="tl"><span>${esc(p.name)}</span><span class="muted">${fDate(p.start)} – ${fDate(p.end)}</span></div>`).join("")}</div></section>`:""}
     ${u.notes?`<p class="note">${esc(u.notes)}</p>`:""}
     <div><button class="btn" data-act="edit-unit" data-id="${u.id}">Edit apartment</button></div>`);
@@ -784,7 +799,7 @@ async function loadSample(btn){btn=btn||{};btn.disabled=true;btn.textContent="Ad
     for(let o=-9;o<=0;o++)pay(t4,a4,300000,o,5,"M-Pesa");
     pay(t5,b1,5400000,-11,1,"Bank transfer","6 months upfront");pay(t5,b1,5400000,-5,2,"Bank transfer","6 months upfront");
     for(let o=-4;o<=-1;o++)pay(t6,b2,850000,o,4,"Tigo Pesa");
-    const cost=(loc,unit,category,amount,off,d,note)=>W.push(["costs",{locationId:loc,unitId:unit||"",category,amount,date:ym(off,d),note,sample:true}]);
+    const cost=(loc,unit,category,amount,off,d,note)=>W.push(["costs",{locationId:loc,unitId:unit||"",split:unit?"":"even",category,amount,date:ym(off,d),note,sample:true}]);
     for(let o=-11;o<=0;o++){cost(L1,"","Security",150000,o,28,"Guard salary");cost(L1,"","Electricity",45000,o,15,"Common area lights");cost(L2,"","Water",60000,o,20,"DAWASA bill")}
     cost(L1,a2,"Repairs & maintenance",85000,-1,12,"Replaced kitchen tap");cost(L1,"","Cleaning",120000,-6,10,"Tank cleaning");
     cost(L2,b3,"Repairs & maintenance",640000,0,3,"Repainting before new tenant");cost(L2,b1,"Repairs & maintenance",210000,-8,9,"Fixed water heater");
