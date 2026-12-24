@@ -14,9 +14,10 @@ Rent paid in advance is spread across the months it covers.
 
 The app is a single `index.html` file with no build step.
 
-- **On GitHub Pages**, everything is saved to a Supabase database, so the same properties appear on any phone or computer. Changes show up on your other devices straight away.
+- **On GitHub Pages**, everything is saved to a Neon Postgres database (project `nyumba-dashboard`, Frankfurt), so the same properties appear on any phone or computer. Other devices pick up changes within a minute, or as soon as the app is opened.
 - The app is set up for one owner and asks only for a password. The first visit asks you to choose it. Behind the scenes it signs in to one fixed account, and only that account can read or change the records.
 - If it ever needs to serve more people, the database already keeps each account's records separate, so adding real sign-up is a change to the sign-in screen only.
-- The table, access rules and setup functions are in `supabase/schema.sql`.
+- The table, access rules and helper functions are in `neon/schema.sql`. Sign-in uses Neon Auth and the app reads and writes through the Neon Data API, both reached from `NEON_URL` in `index.html`.
+- Forgot the password: delete the owner account under Auth > Users in the Neon console, open the app and choose a new one. The records are kept and attach to the new account on first sign-in.
 - Anything saved on a phone before sign-in existed can be moved into the account with the "Move to my account" button.
 - **As a Claude artifact on claude.ai**, the same file uses the artifact's own private database instead.

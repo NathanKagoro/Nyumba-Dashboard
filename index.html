@@ -319,13 +319,13 @@ body.signed-out{padding-bottom:24px}
 <div id="modal"></div>
 <div id="toast" class="toast" hidden></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
+<script src="neon-js-0.10.3.min.js"></script>
 <script>
 (function(){
 "use strict";
 const S={locations:[],units:[],tenants:[],payments:[],costs:[],settings:{usdRate:2500},ready:false,slow:false,err:null};
-const SB_URL="https://vuyvsdamrbqfdweguskv.supabase.co";
-const SB_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ1eXZzZGFtcmJxZmR3ZWd1c2t2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxOTAxNDIsImV4cCI6MjExMTc2NjE0Mn0.CNbFL1Px49ux83A-mZ2BnrPCJFLimC3tMTqqlqVbnVo";
+// Neon project: nyumba-dashboard (Frankfurt). Sign-in and data both go through this address.
+const NEON_URL="https://ep-proud-frost-bgepe8i4.c-9.eu-central-1.aws.neon.tech/neondb";
 const AUTH={state:"checking",mode:"signin",uid:null,email:"",msg:"",online:true};
 let SB=null, CLOUD=false;
 let db=null, LOCAL=false, view="overview", moneyTab="all", reportYear=new Date().getFullYear(), canWrite=true;
@@ -874,19 +874,16 @@ function makeLocalDB(){
   return{collection:coll,doc:p=>{const[c,id]=p.split("/");return docRef(c,id)}};
 }
 
-/* ---------- online database (Supabase) ---------- */
+/* ---------- online database (Neon) ---------- */
 function makeCloudDB(sb,uid){
   const store={},loaded={},subs={};
   const emit=c=>(subs[c]||[]).forEach(f=>f());
   const newId=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36);
   async function load(c){const{data,error}=await sb.from("records").select("id,data").eq("collection",c);if(error)throw error;
     store[c]={};data.forEach(r=>store[c][r.id]=r.data);loaded[c]=true;emit(c)}
-  const reloadAll=()=>Object.keys(loaded).forEach(c=>load(c).catch(()=>{}));
-  let first=true;
-  sb.channel("records-"+uid).on("postgres_changes",{event:"*",schema:"public",table:"records",filter:"owner=eq."+uid},p=>{
-    const r=p.eventType==="DELETE"?p.old:p.new;if(!r||!r.collection)return;const c=r.collection;store[c]=store[c]||{};
-    if(p.eventType==="DELETE")delete store[c][r.id];else store[c][r.id]=r.data;emit(c)})
-    .subscribe(st=>{if(st==="SUBSCRIBED"){if(!first)reloadAll();first=false;setOnline(true)}else if(st==="CHANNEL_ERROR"||st==="TIMED_OUT"||st==="CLOSED")setOnline(false)});
+  const reloadAll=()=>Object.keys(loaded).forEach(c=>load(c).then(()=>setOnline(true),()=>setOnline(navigator.onLine?AUTH.online:false)));
+  // Other devices' changes arrive by checking again every minute while the page is open.
+  setInterval(()=>{if(document.visibilityState==="visible"&&navigator.onLine)reloadAll()},60000);
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")reloadAll()});
   addEventListener("online",()=>{setOnline(true);reloadAll()});addEventListener("offline",()=>setOnline(false));
   const docRef=(c,id)=>({id,
@@ -933,7 +930,7 @@ function authView(){const m=AUTH.mode;
       ${AUTH.msg&&!AUTH.msg.startsWith("!")?`<div class="okmsg">${esc(AUTH.msg)}</div>`:""}
       <button type="submit" class="btn primary">${setup?"Save password":"Open dashboard"}</button>
     </form>
-    ${setup?"":`<p class="note">Forgot it? Ask Claude to reset it in your Supabase project.</p>`}</div>`}
+    ${setup?"":`<p class="note">Forgot it? Ask Claude to reset it in your Neon project.</p>`}</div>`}
 document.addEventListener("submit",async e=>{if(e.target.id!=="authForm")return;e.preventDefault();
   const f=e.target,btn=f.querySelector('[type="submit"]'),pass=f.querySelector("#authPass").value,pass2=f.querySelector("#authPass2")?.value;const m=AUTH.mode;
   const fail=t=>{AUTH.msg="!"+t;render();setTimeout(()=>document.getElementById("authPass")?.focus(),0)};
@@ -941,8 +938,10 @@ document.addEventListener("submit",async e=>{if(e.target.id!=="authForm")return;
   if(m==="setup"){if(pass.length<8)return fail("Use at least 8 characters.");if(pass!==pass2)return fail("The two passwords don't match.")}
   btn.disabled=true;btn.textContent="Please wait…";
   try{
-    if(m==="setup"){const{data,error}=await SB.rpc("setup_owner",{new_password:pass});if(error)return fail("Couldn't save the password. Try again.");
-      if(data===false){AUTH.mode="signin";AUTH.msg="!A password has already been set. Enter it to continue.";render();return}}
+    if(m==="setup"){const{data,error}=await SB.auth.signUp({email:OWNER_EMAIL,password:pass});
+      if(error){if(/exist|registered|already/i.test(error.message)){AUTH.mode="signin";AUTH.msg="!A password has already been set. Enter it to continue.";render();return}
+        return fail("Couldn't save the password. Try again.")}
+      if(data&&data.session)return}
     const{error}=await SB.auth.signInWithPassword({email:OWNER_EMAIL,password:pass});
     if(error)return fail(/invalid/i.test(error.message)?"That password isn't right.":/rate|many/i.test(error.message)?"Too many tries. Wait a few minutes and try again.":error.message);
   }catch(x){fail("Couldn't reach the server. Check your connection and try again.")}
@@ -950,16 +949,17 @@ document.addEventListener("submit",async e=>{if(e.target.id!=="authForm")return;
 function sheetAccount(){openSheet("Account","Nyumba Dashboard",`<section class="panel"><dl class="kv"><dt>Sync</dt><dd>${AUTH.online?"Up to date":"Offline"}</dd></dl>
   <p class="note">Open the site on any phone or computer and enter your password to see the same properties.</p></section>
   <section class="panel"><h3>Change password</h3><form class="f" id="pwForm" novalidate>
+    <div class="field"><label for="curPass">Current password</label><input id="curPass" type="password" autocomplete="current-password"></div>
     <div class="field"><label for="newPass">New password</label><input id="newPass" type="password" autocomplete="new-password"><span class="hint">At least 8 characters</span></div>
     <div class="field"><label for="newPass2">Type it again</label><input id="newPass2" type="password" autocomplete="new-password"></div>
     <div class="err" id="pwErr" hidden></div><div><button type="submit" class="btn">Change password</button></div></form></section>
   <div><button class="btn danger" data-act="signout">Sign out</button></div>`)}
 document.addEventListener("submit",async e=>{if(e.target.id!=="pwForm")return;e.preventDefault();
-  const a=document.getElementById("newPass").value,b2=document.getElementById("newPass2").value,err=document.getElementById("pwErr"),btn=e.target.querySelector("button");
+  const cur=document.getElementById("curPass").value,a=document.getElementById("newPass").value,b2=document.getElementById("newPass2").value,err=document.getElementById("pwErr"),btn=e.target.querySelector("button");
   const fail=t=>{err.textContent=t;err.hidden=false};err.hidden=true;
-  if(a.length<8)return fail("Use at least 8 characters.");if(a!==b2)return fail("The two passwords don't match.");
-  btn.disabled=true;try{const{error}=await SB.auth.updateUser({password:a});if(error)throw error;closeSheet();toast("Password changed")}
-  catch(x){btn.disabled=false;fail(/different/i.test(x.message||"")?"That's already your password.":"Couldn't change it. Try again.")}
+  if(!cur)return fail("Enter your current password.");if(a.length<8)return fail("Use at least 8 characters.");if(a!==b2)return fail("The two passwords don't match.");
+  btn.disabled=true;try{const{error}=await SB.auth.getBetterAuthInstance().changePassword({currentPassword:cur,newPassword:a});if(error)throw error;closeSheet();toast("Password changed")}
+  catch(x){btn.disabled=false;fail(/invalid|incorrect/i.test(x.message||"")?"Your current password isn't right.":"Couldn't change it. Try again.")}
 });
 async function signOut(b){b.disabled=true;try{await SB.auth.signOut()}catch(e){}location.reload()}
 
@@ -981,13 +981,13 @@ render();
     try{const user=await window.claude.use("user");if(user){const c=await user.canEdit();canWrite=c!==false}}catch(e){}
     startData();return;
   }
-  if(!window.supabase||!window.supabase.createClient){S.err="Couldn't reach the online database. Check your internet connection and reload the page.";render();return}
+  if(!window.neon||!window.neon.createClient){S.err="Couldn't reach the online database. Check your internet connection and reload the page.";render();return}
   CLOUD=true;
-  SB=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+  SB=window.neon.createClient(NEON_URL,{auth:{allowAnonymous:true}});
   AUTH.mode="checking";
   SB.auth.onAuthStateChange((ev,session)=>{setTimeout(()=>{
     const u=session&&session.user;
-    if(u){if(!AUTH.uid){AUTH.uid=u.id;db=makeCloudDB(SB,u.id);startData()}else if(AUTH.uid!==u.id){location.reload();return}
+    if(u){if(!AUTH.uid){AUTH.uid=u.id;db=makeCloudDB(SB,u.id);SB.rpc("claim_imported_rows").then(()=>startData(),()=>startData())}else if(AUTH.uid!==u.id){location.reload();return}
       AUTH.state="in";AUTH.msg="";render()}
     else{if(AUTH.uid){location.reload();return}AUTH.state="out";checkOwner()}
   },0)});
