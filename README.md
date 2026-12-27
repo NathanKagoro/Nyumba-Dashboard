@@ -10,6 +10,10 @@ A phone-first rental tracker for a small portfolio of apartments in Tanzania. Al
 
 Rent paid in advance is spread across the months it covers.
 
+- **Recurring costs:** a cost can repeat every month or every year and is added automatically when due.
+- **Reminders:** Needs attention lists rent due soon, late rent, and property tax due within a month. With alerts turned on, the app also shows notifications: a month (or a week, for monthly payers) before rent is due, then on day 1, 3 and 7 after it is late, then weekly. Each tenant has a WhatsApp reminder button with a ready-made message in Kiswahili or English.
+- **Works offline:** each device keeps a full copy of the data. Changes made offline sync when the connection is back.
+
 ## Where the data is saved
 
 The app is a single `index.html` file with no build step.

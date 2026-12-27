@@ -246,6 +246,7 @@ form.f{display:grid;gap:14px}
 .tour-nav .row{gap:8px}
 .local-note{font-size:12.5px;color:var(--muted);text-align:center;margin:0}
 
+.attn-item .acts{grid-column:2;display:flex;gap:8px;flex-wrap:wrap}
 /* ---- Sign in ---- */
 .acct{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;border:1px solid var(--bar-line);background:var(--accent-soft);color:var(--accent);font-family:var(--f-display);font-weight:700;cursor:pointer;flex:none;margin-left:8px}
 body.signed-out nav.tabs,body.signed-out .fab,body.signed-out .help,body.signed-out .acct{display:none!important}
@@ -287,6 +288,7 @@ body.signed-out{padding-bottom:24px}
   .overview-top{display:grid;grid-template-columns:1fr 2fr;gap:12px}
   .attn-item{grid-template-columns:8px 1fr auto}
   .attn-item .btn{grid-column:auto}
+  .attn-item .acts{grid-column:auto;justify-content:flex-end}
   .scrim{justify-content:flex-end;align-items:stretch}
   .sheet{width:min(520px,100%);max-height:none;height:100%;border-radius:0;padding:calc(20px + env(safe-area-inset-top,0px)) max(22px,env(safe-area-inset-right,0px)) 28px 22px}
   .grab{display:none}
@@ -394,10 +396,104 @@ function splitCount(x){return S.units.filter(v=>v.locationId===x.locationId).len
 function locOf(u){return byId("locations",u.locationId)}
 function unitName(u){if(!u)return"—";const l=locOf(u);return(l?l.name+" · ":"")+u.label}
 
+
+/* ---------- dates ---------- */
+const pad2=n=>String(n).padStart(2,"0");
+const dayNum=d=>{const[y,m,dd]=String(d).split("-").map(Number);return Date.UTC(y,m-1,dd)/864e5};
+const dayDiff=(a,b)=>Math.round(dayNum(b)-dayNum(a)); // days from a to b
+const MON_SW=["Januari","Februari","Machi","Aprili","Mei","Juni","Julai","Agosti","Septemba","Oktoba","Novemba","Desemba"];
+const fDateSw=s=>{if(!s)return"";const[y,m,d]=s.split("-");return Number(d)+" "+MON_SW[Number(m)-1]+" "+y};
+function addPeriod(rep,dateStr,n){const[y,m,d]=dateStr.split("-").map(Number);const t=rep==="yearly"?new Date(y+n,m-1,1):new Date(y,m-1+n,1);
+  const last=new Date(t.getFullYear(),t.getMonth()+1,0).getDate();return t.getFullYear()+"-"+pad2(t.getMonth()+1)+"-"+pad2(Math.min(d,last))}
+const periodKey=(rep,d)=>rep==="yearly"?d.slice(0,4):d.slice(0,7);
+
+/* ---------- recurring costs: add each month's (or year's) copy once it is due ---------- */
+let recurBusy=false;
+async function runRecurring(){if(recurBusy||!S.ready||!canWrite||!db)return;recurBusy=true;
+  try{const t0=today(),have=new Set(S.costs.map(c=>c.id));let made=0;
+    for(const tp of S.costs.filter(c=>(c.repeat==="monthly"||c.repeat==="yearly")&&c.date)){
+      const skip=new Set(tp.skip||[]);
+      for(let n=1;n<600&&made<80;n++){const d=addPeriod(tp.repeat,tp.date,n);if(d>t0)break;
+        const key=periodKey(tp.repeat,d),nid=tp.id+"-r"+key.replace("-","");if(have.has(nid)||skip.has(key))continue;
+        const{id,repeat,skip:sk,createdAt,updatedAt,...rest}=tp;await put("costs",nid,{...rest,date:d,recurOf:tp.id});have.add(nid);made++}}
+  }catch(e){}finally{recurBusy=false}}
+
+/* ---------- reminders ---------- */
+function dueDateOf(t,m){const day=Number(String(t.start||"").slice(8,10))||1,y=Math.floor(m/12),mo=m%12,last=new Date(y,mo+1,0).getDate();return y+"-"+pad2(mo+1)+"-"+pad2(Math.min(day,last))}
+const milestone=n=>n>=7?7*Math.floor(n/7):n>=3?3:n>=1?1:0; // reminders on day 1, 3, 7, then weekly
+function rentStatus(t){if(t.active===false)return null;const k=tenantCalc(t);if(k.s==null||!(k.rent>0))return null;const td=today();
+  let m=k.balance>0.5?(k.paidThrough!=null?k.paidThrough+1:k.s):(k.paidThrough!=null?k.paidThrough+1:null);if(m==null)return null;
+  if(k.balance<=0.5&&k.e!=null&&m>k.e)return null;
+  const D=dueDateOf(t,m),until=dayDiff(td,D);
+  if(k.balance>0.5&&until<0)return{kind:"late",D,late:-until,m,k,amount:k.balance};
+  const pays=S.payments.filter(p=>p.tenantId===t.id).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
+  const window=pays[0]&&num(pays[0].amount)>=2*k.rent?30:7;
+  if(until>=0&&until<=window)return{kind:"soon",D,until,m,k,amount:k.balance>0.5?k.balance:k.rent};
+  return null}
+const TAX_CAT="Land rent / property tax";
+function taxPaid(l,D){return S.costs.some(c=>c.locationId===l.id&&!c.unitId&&c.category===TAX_CAT&&c.date&&dayDiff(D,c.date)>=-120&&dayDiff(D,c.date)<=240)}
+function taxStatus(l){if(!l.taxDue)return null;const md=l.taxDue.slice(5),y=new Date().getFullYear(),td=today();
+  for(const yy of [y-1,y,y+1]){const D=yy+"-"+md;if(taxPaid(l,D))continue;const until=dayDiff(td,D);if(until<-240)continue;if(until>30)return null;
+    return until<0?{kind:"late",D,late:-until,amount:num(l.taxAmount)}:{kind:"soon",D,until,amount:num(l.taxAmount)}}
+  return null}
+const daysWord=n=>n+" day"+(n===1?"":"s");
+function dueAlerts(){const out=[];
+  S.tenants.forEach(t=>{const st=rentStatus(t);if(!st||t.sample)return;const u=unitName(byId("units",t.unitId));
+    if(st.kind==="late")out.push({key:`late-${t.id}-${st.m}-${milestone(st.late)}`,title:`${t.name} is ${daysWord(st.late)} late with rent`,body:`${u} · ${money(st.amount)} was due ${fDate(st.D)}`});
+    else out.push({key:`soon-${t.id}-${st.m}`,title:`Rent due ${st.until===0?"today":"in "+daysWord(st.until)}: ${t.name}`,body:`${u} · ${money(st.amount)} due ${fDate(st.D)}`})});
+  S.locations.forEach(l=>{const tx=taxStatus(l);if(!tx||l.sample)return;
+    if(tx.kind==="late")out.push({key:`taxlate-${l.id}-${tx.D}-${milestone(tx.late)}`,title:`Property tax overdue: ${l.name}`,body:`Was due ${fDate(tx.D)}${tx.amount?" · "+money(tx.amount):""}`});
+    else out.push({key:`tax-${l.id}-${tx.D}`,title:`Property tax due ${tx.until===0?"today":"in "+daysWord(tx.until)}: ${l.name}`,body:`Due ${fDate(tx.D)}${tx.amount?" · "+money(tx.amount):""}`})});
+  return out}
+const alertsState=()=>("Notification" in window)?Notification.permission:"unsupported";
+function alertsText(){const st=alertsState();return st==="granted"?"On. Rent and property tax reminders show as notifications when you open the app: a month or a week before rent is due, then on day 1, 3 and 7 after it's late, and weekly after that."
+  :st==="denied"?"Blocked in this browser. Allow notifications for this site in your browser settings to turn them on.":st==="unsupported"?"This browser can't show notifications. The reminders still appear under Needs attention."
+  :"Off. Turn them on to get rent and property tax reminders as notifications."}
+function alertsButton(big){return alertsState()==="default"?`<button class="btn ${big?"":"small"}" data-act="alerts-on">Turn on alerts</button>`:""}
+async function enableAlerts(){if(!("Notification" in window)){toast("This browser can't show notifications.");return}
+  let p="default";try{p=await Notification.requestPermission()}catch(e){}
+  if(document.querySelector(".sheet"))closeSheet();render();
+  if(p==="granted"){toast("Alerts are on");try{localStorage.removeItem("nyumba-notified")}catch(e){}notifyDue()}else toast("Alerts are off. You can allow them in your browser settings.")}
+async function notifyDue(){if(alertsState()!=="granted"||!S.ready)return;let shown={};try{shown=JSON.parse(localStorage.getItem("nyumba-notified")||"{}")||{}}catch(e){}
+  const fresh=dueAlerts().filter(a=>!shown[a.key]);if(!fresh.length)return;
+  let reg=null;try{reg=navigator.serviceWorker&&await navigator.serviceWorker.getRegistration()}catch(e){}
+  const show=(title,body,tag)=>{const o={body,tag,icon:"icons/icon-192.png",badge:"icons/icon-192.png"};try{if(reg)reg.showNotification(title,o);else new Notification(title,o)}catch(e){}};
+  if(fresh.length>3)show(`${fresh.length} rent and tax reminders`,fresh.slice(0,3).map(a=>a.title).join("\n")+"\n…","nyumba-summary");else fresh.forEach(a=>show(a.title,a.body,a.key));
+  const now=Date.now();fresh.forEach(a=>shown[a.key]=now);Object.keys(shown).forEach(k=>{if(now-shown[k]>150*864e5)delete shown[k]});
+  try{localStorage.setItem("nyumba-notified",JSON.stringify(shown))}catch(e){}}
+let chkT=null;function scheduleChecks(){clearTimeout(chkT);chkT=setTimeout(()=>{if(!S.ready)return;runRecurring();notifyDue()},900)}
+setInterval(()=>notifyDue(),30*60*1000);document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")notifyDue()});
+
+/* ---------- WhatsApp reminder ---------- */
+function waNumber(p){let d=String(p||"").replace(/\D/g,"");if(!d)return"";if(d.startsWith("00"))d=d.slice(2);if(d.startsWith("0"))d="255"+d.slice(1);if(d.length===9)d="255"+d;return d}
+function waText(t,lang){const st=rentStatus(t),u=byId("units",t.unitId),first=String(t.name||"").split(/\s+/)[0],unit=u?u.label+(locOf(u)?", "+locOf(u).name:""):"";
+  const k=tenantCalc(t),D=st?st.D:(k.paidThrough!=null?dueDateOf(t,k.paidThrough+1):null);
+  if(st&&st.kind==="late")return lang==="en"
+    ?`Hello ${first}, this is a reminder about the rent for ${unit}. ${money(st.amount)} was due on ${fDate(st.D)}. Please pay as soon as you can. Thank you.`
+    :`Habari ${first}, hii ni kumbusho la kodi ya nyumba ${unit}. Kiasi cha ${money(st.amount)} kilipaswa kulipwa tarehe ${fDateSw(st.D)}. Tafadhali lipa mapema iwezekanavyo. Asante.`;
+  const amt=st?st.amount:k.rent;
+  return lang==="en"
+    ?`Hello ${first}, this is a friendly reminder that the rent for ${unit} of ${money(amt)}${D?" is due on "+fDate(D):" is due soon"}. Thank you.`
+    :`Habari ${first}, hii ni kumbusho kwamba kodi ya nyumba ${unit} ya ${money(amt)}${D?" inatakiwa kulipwa tarehe "+fDateSw(D):" inatakiwa kulipwa hivi karibuni"}. Asante.`}
+function sheetWhatsApp(id,lang){const t=byId("tenants",id);if(!t)return;lang=lang||"sw";const n=waNumber(t.phone);
+  if(!n){openSheet("Send reminder",t.name,`<p class="muted">Add ${esc(t.name)}'s phone number first, then you can send a WhatsApp reminder.</p><div><button class="btn primary" data-act="edit-tenant" data-id="${t.id}">Edit tenant</button></div>`);return}
+  const msg=waText(t,lang);
+  openSheet("Send reminder",t.name,`<div class="seg" role="group"><button data-act="wa-lang" data-id="${t.id}" data-l="sw" aria-pressed="${lang==="sw"}">Kiswahili</button><button data-act="wa-lang" data-id="${t.id}" data-l="en" aria-pressed="${lang==="en"}">English</button></div>
+    <div class="field"><label for="waMsg">Message</label><textarea id="waMsg" rows="6">${esc(msg)}</textarea><span class="hint">Sends to +${esc(n)}. You can edit the message before sending.</span></div>
+    <a class="btn primary" id="waGo" data-tenant="${t.id}" target="_blank" rel="noopener" href="https://wa.me/${n}?text=${encodeURIComponent(msg)}" style="text-align:center;text-decoration:none">Open WhatsApp</a>
+    ${t.lastReminder?`<p class="note">Last reminder sent ${fDate(t.lastReminder)}.</p>`:""}`);
+  const ta=document.getElementById("waMsg"),go=document.getElementById("waGo");
+  ta.addEventListener("input",()=>go.href=`https://wa.me/${n}?text=${encodeURIComponent(ta.value)}`);
+  go.addEventListener("click",()=>{if(canWrite)put("tenants",t.id,{lastReminder:today()}).catch(()=>{});setTimeout(closeSheet,300)});
+}
+
 /* ---------- render ---------- */
 function setView(v){view=v;document.querySelectorAll("#tabs button").forEach(b=>b.setAttribute("aria-current",b.dataset.v===v?"page":"false"));render();window.scrollTo(0,0)}
 document.getElementById("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(b)setView(b.dataset.v)});
 
+function syncLine(){const p=db&&db.pending?db.pending():0,ch=p+" change"+(p===1?"":"s");
+  const t=!AUTH.online?(p?"Offline. "+ch+" will sync when you reconnect.":"Offline. Showing the copy saved on this device."):p?"Syncing "+ch+"…":"Synced";
+  return `<p class="sync ${AUTH.online&&!p?"":"off"}"><i></i>${t}</p>`}
 function render(){
   const out=CLOUD&&AUTH.state!=="in";
   document.body.classList.toggle("signed-out",out);
@@ -409,7 +505,7 @@ function render(){
   const banner=hasSample?`<div class="banner"><span>You're looking at sample data. Clear it before adding your real properties.</span><button class="btn small" data-act="clear-sample">Clear sample data</button></div>`:"";
   const fn={overview:vOverview,properties:vProperties,tenants:vTenants,money:vMoney,reports:vReports}[view];
   const mig=CLOUD&&!S.locations.length&&localCount()?`<div class="banner"><span>This phone has ${localCount()} propert${localCount()===1?"y":"ies"} saved from before you signed in.</span><button class="btn small" data-act="migrate">Move to my account</button></div>`:"";
-  app.innerHTML=mig+banner+fn()+(CLOUD?`<p class="sync ${AUTH.online?"":"off"}"><i></i>${AUTH.online?"Synced":"Offline. Changes will save when you reconnect."}</p>`:"")+(LOCAL?`<p class="local-note">Saved on this device only. Data entered here stays in this browser.</p>`:"");
+  app.innerHTML=mig+banner+fn()+(CLOUD?syncLine():"")+(LOCAL?`<p class="local-note">Saved on this device only. Data entered here stays in this browser.</p>`:"");
   if(TOUR.on)setTimeout(placeTour,30);
 }
 
@@ -431,7 +527,15 @@ function vOverview(){
   let arrears=0;const owing=[];
   for(const t of S.tenants){if(t.active===false)continue;const k=tenantCalc(t);if(k.balance>0.5){arrears+=toTZS(k.balance,t.currency);owing.push({t,k})}}
   const attn=[];
-  owing.sort((a,b)=>toTZS(b.k.balance,b.t.currency)-toTZS(a.k.balance,a.t.currency)).forEach(({t,k})=>attn.push({c:"var(--bad)",title:`${esc(t.name)} owes ${money(k.balance,t.currency)}`,sub:esc(unitName(byId("units",t.unitId)))+(k.paidThrough!=null?" · paid to "+mLabel(k.paidThrough):" · nothing paid yet"),act:`data-act="pay" data-id="${t.id}"`,btn:"Record payment"}));
+  const waBtn=t=>waNumber(t.phone)?{act:`data-act="wa" data-id="${t.id}"`,label:"WhatsApp"}:null;
+  const rs=S.tenants.map(t=>({t,st:rentStatus(t)})).filter(x=>x.st);
+  rs.filter(x=>x.st.kind==="late").sort((a,b)=>b.st.late-a.st.late).forEach(({t,st})=>attn.push({c:"var(--bad)",title:`${esc(t.name)} owes ${money(st.amount)}`,
+    sub:esc(unitName(byId("units",t.unitId)))+` · due ${fDate(st.D)}, ${daysWord(st.late)} late`+(t.lastReminder?` · reminded ${fDate(t.lastReminder)}`:""),btns:[{act:`data-act="pay" data-id="${t.id}"`,label:"Record payment"},waBtn(t)]}));
+  S.locations.forEach(l=>{const tx=taxStatus(l);if(!tx)return;attn.push({c:tx.kind==="late"?"var(--bad)":"var(--saffron)",
+    title:tx.kind==="late"?`Property tax overdue: ${esc(l.name)}`:`Property tax due ${tx.until===0?"today":"in "+daysWord(tx.until)}: ${esc(l.name)}`,
+    sub:`Due ${fDate(tx.D)}${tx.amount?" · "+money(tx.amount):""}`,btns:[{act:`data-act="tax-pay" data-id="${l.id}" data-d="${tx.D}"`,label:"Record payment"}]})});
+  rs.filter(x=>x.st.kind==="soon").sort((a,b)=>a.st.until-b.st.until).forEach(({t,st})=>attn.push({c:"var(--saffron)",title:`Rent due ${st.until===0?"today":"in "+daysWord(st.until)}: ${esc(t.name)}`,
+    sub:esc(unitName(byId("units",t.unitId)))+` · ${money(st.amount)} on ${fDate(st.D)}`,btns:[waBtn(t)||{act:`data-act="tenant" data-id="${t.id}"`,label:"Open"}]}));
   const soon=new Date();soon.setDate(soon.getDate()+60);const soonS=soon.toISOString().slice(0,10);
   S.tenants.filter(t=>t.active!==false&&t.end&&t.end<=soonS).forEach(t=>attn.push({c:"var(--saffron)",title:`${esc(t.name)}'s lease ${t.end<today()?"ended":"ends"} ${fDate(t.end)}`,sub:esc(unitName(byId("units",t.unitId))),act:`data-act="tenant" data-id="${t.id}"`,btn:"Open"}));
   units.filter(u=>!activeTenant(u.id)&&u.status!=="maintenance").forEach(u=>attn.push({c:"var(--muted)",title:`${esc(unitName(u))} is vacant`,sub:"Asking "+money(num(u.rent),u.currency)+" a month",act:`data-act="add-tenant" data-unit="${u.id}"`,btn:"Add tenant"}));
@@ -446,15 +550,15 @@ function vOverview(){
     <div class="hero"><span class="eyebrow">Net income</span><span class="big">${money(T.net)}</span>
       <div class="split"><div><span>Rent earned</span><b>${money(T.earned)}</b></div><div><span>Costs</span><b>${money(T.costs)}</b></div></div></div>
     <div class="figures">
-      <div class="fig"><span class="eyebrow">Rent expected</span><span class="v">${money(T.expected)}</span><span class="s">${S.tenants.filter(t=>t.active!==false).length} active tenants</span></div>
+      <div class="fig"><span class="eyebrow">Rent expected</span><span class="v">${money(T.expected)}</span><span class="s">${(n=>n+" active tenant"+(n===1?"":"s"))(S.tenants.filter(t=>t.active!==false).length)}</span></div>
       <div class="fig ${arrears>0.5?"bad":""}"><span class="eyebrow">Arrears</span><span class="v">${money(arrears)}</span><span class="s">${owing.length} tenant${owing.length===1?"":"s"} behind</span></div>
       <div class="fig"><span class="eyebrow">Cash received</span><span class="v">${money(T.cash)}</span><span class="s">paid in this month</span></div>
       <div class="fig"><span class="eyebrow">Occupancy</span><span class="v">${occ} / ${units.length}</span><div class="occ-bar"><i style="width:${units.length?occ/units.length*100:0}%"></i></div></div>
     </div>
   </div>
   <div class="two">
-    <section class="panel" id="tAttn"><div class="spread"><h2>Needs attention</h2><span class="muted" style="font-size:13px">${attn.length} item${attn.length===1?"":"s"}</span></div>
-      ${attn.length?`<div class="attn">${attn.slice(0,10).map(a=>`<div class="attn-item"><span class="dot" style="background:${a.c}"></span><div class="t"><b>${a.title}</b><div>${a.sub}</div></div><button class="btn small" ${a.act}>${a.btn}</button></div>`).join("")}</div>`:`<p class="muted" style="margin:0">Everyone is paid up, no leases end in the next 60 days, and no apartments are vacant.</p>`}
+    <section class="panel" id="tAttn"><div class="spread"><h2>Needs attention</h2>${alertsButton()||`<span class="muted" style="font-size:13px">${attn.length} item${attn.length===1?"":"s"}</span>`}</div>
+      ${attn.length?`<div class="attn">${attn.slice(0,10).map(a=>`<div class="attn-item"><span class="dot" style="background:${a.c}"></span><div class="t"><b>${a.title}</b><div>${a.sub}</div></div><div class="acts">${(a.btns||[{act:a.act,label:a.btn}]).filter(Boolean).map(x=>`<button class="btn small" ${x.act}>${x.label}</button>`).join("")}</div></div>`).join("")}</div>`:`<p class="muted" style="margin:0">Everyone is paid up, no rent or property tax is due soon, no leases end in the next 60 days, and no apartments are vacant.</p>`}
     </section>
     <section class="panel chart" id="tChart"><div class="spread"><h2>Last 6 months</h2><button class="btn link" data-act="go-reports">Full reports →</button></div>
       ${barChart(data,320,190)}
@@ -525,7 +629,7 @@ function vMoney(){
   if(moneyTab!=="costs")S.payments.forEach(p=>{const t=byId("tenants",p.tenantId);items.push({date:p.date||"",kind:"in",amt:num(p.amount),act:"edit-payment",id:p.id,
     title:"Rent · "+(t?.name||"Removed tenant"),sub:[unitName(byId("units",p.unitId)),p.method,p.ref,p.note].filter(Boolean).join(" · ")})});
   if(moneyTab!=="payments")S.costs.forEach(x=>items.push({date:x.date||"",kind:"out",amt:num(x.amount),act:"edit-cost",id:x.id,
-    title:x.category||"Cost",sub:[x.unitId?unitName(byId("units",x.unitId)):(byId("locations",x.locationId)?.name||"")+(x.split==="even"&&splitCount(x)?" (split across "+splitCount(x)+" apartments)":" (whole property)"),x.note].filter(Boolean).join(" · ")}));
+    title:x.category||"Cost",sub:[x.unitId?unitName(byId("units",x.unitId)):(byId("locations",x.locationId)?.name||"")+(x.split==="even"&&splitCount(x)?" (split across "+splitCount(x)+" apartments)":" (whole property)"),x.repeat?"repeats "+x.repeat:x.recurOf?"repeating":"",x.note].filter(Boolean).join(" · ")}));
   items.sort((a,b)=>b.date.localeCompare(a.date));
   const groups=[];items.forEach(it=>{const k=it.date.slice(0,7);let g=groups[groups.length-1];if(!g||g.k!==k){g={k,items:[],in:0,out:0};groups.push(g)}g.items.push(it);g[it.kind]+=it.amt});
   const m=curM(),T=monthTotals(m);
@@ -636,7 +740,9 @@ async function del(col,id){guard();await db.collection(col).doc(id).delete()}
 /* ---------- entity sheets ---------- */
 function sheetLocation(id){const l=id?byId("locations",id):null;
   formSheet({title:l?"Edit property":"New property",eyebrow:"Property",values:l||{},
-    fields:[{id:"name",label:"Property name",req:1,full:1,ph:"e.g. Mikocheni Block A"},{id:"area",label:"Area / address",full:1,ph:"e.g. Mikocheni B, off Old Bagamoyo Rd"},{id:"notes",label:"Notes",type:"textarea",full:1}],
+    fields:[{id:"name",label:"Property name",req:1,full:1,ph:"e.g. Mikocheni Block A"},{id:"area",label:"Area / address",full:1,ph:"e.g. Mikocheni B, off Old Bagamoyo Rd"},
+      {id:"taxDue",label:"Property tax due date",type:"date",hint:"Yearly. You'll be reminded a month before."},{id:"taxAmount",label:"Property tax amount (TSh)",type:"money"},
+      {id:"notes",label:"Notes",type:"textarea",full:1}],
     onSave:async v=>{const nid=await put("locations",id,v);if(!id)setTimeout(()=>sheetUnit(null,nid),50);return id?"Property updated":"Property added. Now add its apartments."},
     onDelete:l&&{warn:S.units.some(u=>u.locationId===id)?"Remove its apartments first. A property with apartments can't be deleted.":"Delete this property? This can't be undone.",
       run:async()=>{if(S.units.some(u=>u.locationId===id))throw new Error("has units");await del("locations",id)},done:"Property deleted"}});
@@ -692,17 +798,27 @@ function sheetPayment(id,tenantId){const p=id?byId("payments",id):null;
 }
 function sheetCost(id,preset={}){const x=id?byId("costs",id):null;
   const opts=[];S.locations.forEach(l=>{opts.push(["L:"+l.id,l.name+" (whole property)"]);S.units.filter(u=>u.locationId===l.id).forEach(u=>opts.push(["U:"+u.id,"  "+l.name+" · "+u.label]))});
-  const tgt=x?(x.unitId?"U:"+x.unitId:"L:"+x.locationId):(preset.unitId?"U:"+preset.unitId:opts[0]?.[0]);
-  formSheet({title:x?"Edit cost":"Add cost",eyebrow:"Money out",values:{...(x||{date:today(),currency:"TZS",category:COST_CATS[0],split:"even"}),target:tgt,split:x?(x.split||"none"):"even"},
+  const tgt=x?(x.unitId?"U:"+x.unitId:"L:"+x.locationId):(preset.target||(preset.unitId?"U:"+preset.unitId:opts[0]?.[0]));
+  const tmpl=x&&x.recurOf?byId("costs",x.recurOf):null;
+  const pv={date:today(),currency:"TZS",category:preset.category||COST_CATS[0],split:"even",amount:preset.amount||"",note:preset.note||"",repeat:""};
+  formSheet({title:x?"Edit cost":"Add cost",eyebrow:"Money out",values:{...(x||pv),target:tgt,split:x?(x.split||"none"):"even",repeat:x?(x.repeat||""):""},
     fields:[{id:"target",label:"For",type:"select",opts,req:1,full:1},
       {id:"split",label:"Share between apartments",type:"select",opts:[["even","Split evenly across its apartments"],["none","Keep at property level"]],full:1},
       {id:"category",label:"Category",type:"select",opts:COST_CATS},
       {id:"date",label:"Date paid",type:"date",req:1},{id:"amount",label:"Amount (TSh)",type:"money",req:1},
+      {id:"repeat",label:"Repeats",type:"select",opts:[["","Doesn't repeat"],["monthly","Every month"],["yearly","Every year"]],full:1},
       {id:"note",label:"Note",type:"textarea",full:1,ph:"What was it for, who was paid"}],
-    onSave:async v=>{const[k,tid]=v.target.split(":");delete v.target;if(k==="U"){v.unitId=tid;v.locationId=byId("units",tid)?.locationId||"";v.split=""}else{v.unitId="";v.locationId=tid;if(v.split!=="even")v.split=""}
+    extra:x&&x.recurOf?`<p class="note">Added automatically from a repeating cost${tmpl?` that started ${fDate(tmpl.date)}`:""}. Changes here only affect this one.</p>`:"",
+    onSave:async v=>{if(x&&x.recurOf)delete v.repeat;else if(!v.repeat)v.repeat="";const[k,tid]=v.target.split(":");delete v.target;if(k==="U"){v.unitId=tid;v.locationId=byId("units",tid)?.locationId||"";v.split=""}else{v.unitId="";v.locationId=tid;if(v.split!=="even")v.split=""}
       await put("costs",id,v);return id?"Cost updated":"Cost added"},
-    onDelete:x&&{run:()=>del("costs",id),done:"Cost deleted"}});
+    onDelete:x&&{warn:x.repeat?"Delete this repeating cost? Copies already added stay, and no new ones will be added.":x.recurOf?"Delete this month's copy? It won't be added again.":"This can't be undone.",
+      run:async()=>{await del("costs",id);if(x.recurOf&&tmpl&&x.date){const key=periodKey(tmpl.repeat||"monthly",x.date);await put("costs",tmpl.id,{skip:[...new Set([...(tmpl.skip||[]),key])]})}},done:"Cost deleted"}});
   const form=modal.querySelector("form");if(!form)return;
+  const rsel=form.elements.repeat,rwrap=rsel.closest(".field"),rhint=document.createElement("span");rhint.className="hint";rwrap.appendChild(rhint);
+  if(x&&x.recurOf)rwrap.hidden=true;
+  const rupd=()=>{const d=form.elements.date.value;if(!rsel.value||!d){rhint.textContent="";return}const[y,m,dd]=d.split("-").map(Number);
+    rhint.textContent=rsel.value==="monthly"?`Added again on day ${dd} of every month until you change this.`:`Added again every year on ${dd} ${MON[m-1]} until you change this.`};
+  rsel.addEventListener("change",rupd);form.elements.date.addEventListener("change",rupd);rupd();
   const sel=form.elements.split,wrap=sel.closest(".field"),hint=document.createElement("span");hint.className="hint";wrap.appendChild(hint);
   const upd=()=>{const[k,tid]=form.elements.target.value.split(":");wrap.hidden=k!=="L";if(k!=="L")return;
     const n=S.units.filter(u=>u.locationId===tid).length,a=num(form.elements.amount.value);
@@ -747,7 +863,7 @@ function sheetTenantDetail(id){const t=byId("tenants",id);if(!t)return;const k=t
       <dt>Emergency</dt><dd>${esc(t.emergencyName||"—")}${t.emergencyPhone?" · "+esc(t.emergencyPhone):""}</dd>
       <dt>Lease</dt><dd>${fDate(t.start)} – ${t.end?fDate(t.end):"open"}</dd><dt>Rent</dt><dd class="num">${money(num(t.rent),t.currency)}/mo</dd><dt>Deposit</dt><dd class="num">${num(t.deposit)?money(num(t.deposit),t.currency):"—"}</dd>
       <dt>Rent due so far</dt><dd class="num">${money(k.due,t.currency)} (${k.monthsDue} mo)</dd><dt>Total paid</dt><dd class="num">${money(k.paid,t.currency)}</dd></dl></section>
-    <section class="panel"><div class="spread"><h3>Payments</h3>${t.active!==false?`<button class="btn small primary" data-act="pay" data-id="${t.id}">Record payment</button>`:""}</div>
+    <section class="panel"><div class="spread"><h3>Payments</h3>${t.active!==false?`<div class="row"><button class="btn small" data-act="wa" data-id="${t.id}">WhatsApp reminder</button><button class="btn small primary" data-act="pay" data-id="${t.id}">Record payment</button></div>`:""}</div>
       ${pays.length?`<div class="timeline">${pays.map(p=>`<div class="tl" style="cursor:pointer" data-act="edit-payment" data-id="${p.id}"><span>${fDate(p.date)} · ${esc(p.method||"")}${p.note?" · "+esc(p.note):""}</span><span class="num">${money(num(p.amount),t.currency)}</span></div>`).join("")}</div>`:`<p class="muted" style="margin:0">No payments yet.</p>`}</section>
     ${t.notes?`<p class="note">${esc(t.notes)}</p>`:""}
     <div class="row"><button class="btn" data-act="edit-tenant" data-id="${t.id}">Edit tenant</button>${t.active!==false?`<button class="btn" data-act="moveout" data-id="${t.id}">Mark moved out</button>`:""}</div>
@@ -757,7 +873,7 @@ function sheetTenantDetail(id){const t=byId("tenants",id);if(!t)return;const k=t
 /* ---------- actions ---------- */
 document.addEventListener("click",async e=>{
   const b=e.target.closest("[data-act]");if(!b)return;const a=b.dataset.act,id=b.dataset.id;
-  const ro=["add-location","add-unit","add-tenant","pay","add-cost","edit-location","edit-unit","edit-tenant","edit-payment","edit-cost","quick","tour","load-sample","clear-sample","moveout"];
+  const ro=["add-location","add-unit","add-tenant","pay","add-cost","edit-location","edit-unit","edit-tenant","edit-payment","edit-cost","tax-pay","quick","tour","load-sample","clear-sample","moveout"];
   if(!canWrite&&ro.includes(a)){toast("You can view this page but not change it.");return}
   switch(a){
     case"add-location":sheetLocation();break;case"edit-location":sheetLocation(id);break;
@@ -765,6 +881,8 @@ document.addEventListener("click",async e=>{
     case"add-tenant":sheetTenant(null,b.dataset.unit);break;case"edit-tenant":sheetTenant(id);break;case"tenant":sheetTenantDetail(id);break;
     case"pay":sheetPayment(null,id);break;case"edit-payment":sheetPayment(id);break;
     case"add-cost":sheetCost(null,{unitId:b.dataset.unit});break;case"edit-cost":sheetCost(id);break;
+    case"wa":sheetWhatsApp(id);break;case"wa-lang":sheetWhatsApp(id,b.dataset.l);break;case"alerts-on":enableAlerts();break;
+    case"tax-pay":{const l=byId("locations",id);if(l)sheetCost(null,{target:"L:"+l.id,category:TAX_CAT,amount:l.taxAmount||"",note:"Property tax "+String(b.dataset.d||"").slice(0,4)});break}
     case"account":sheetAccount();break;case"signout":signOut(b);break;case"auth-mode":AUTH.mode=b.dataset.m;AUTH.msg="";render();break;case"migrate":migrateLocal(b);break;
     case"quick":sheetQuick();break;case"tour":startTour();break;case"tour-next":tourGo(1);break;case"tour-back":tourGo(-1);break;case"tour-end":endTour();break;case"add-property":sheetLocation();break;case"go-reports":setView("reports");break;
     case"mtab":moneyTab=b.dataset.t;render();break;case"year":reportYear=+b.dataset.y;render();break;
@@ -779,8 +897,9 @@ async function loadSample(btn){btn=btn||{};btn.disabled=true;btn.textContent="Ad
   try{
     // ym(offset, day): a date `offset` months from this month
     const now=new Date();const ym=(off,d=1)=>{const t=new Date(now.getFullYear(),now.getMonth()+off,1);const last=new Date(t.getFullYear(),t.getMonth()+1,0).getDate();return t.getFullYear()+"-"+String(t.getMonth()+1).padStart(2,"0")+"-"+String(Math.min(d,last)).padStart(2,"0")};
-    const L1=await put("locations",null,{name:"Mikocheni Block A",area:"Mikocheni B, Dar es Salaam",sample:true});
-    const L2=await put("locations",null,{name:"Mbezi Courtyard",area:"Mbezi Beach",sample:true});
+    const dOff=n=>{const t=new Date();t.setDate(t.getDate()+n);return t.getFullYear()+"-"+pad2(t.getMonth()+1)+"-"+pad2(t.getDate())};
+    const L1=await put("locations",null,{name:"Mikocheni Block A",area:"Mikocheni B, Dar es Salaam",taxDue:dOff(20),taxAmount:380000,sample:true});
+    const L2=await put("locations",null,{name:"Mbezi Courtyard",area:"Mbezi Beach",taxDue:dOff(-120),taxAmount:290000,sample:true});
     const mk=(loc,label,type,rent,status="available")=>put("units",null,{locationId:loc,label,type,rent,status,sample:true});
     const [a1,a2,a3,a4,b1,b2,b3]=await Promise.all([mk(L1,"A1","1 Bedroom",450000),mk(L1,"A2","1 Bedroom",450000),mk(L1,"A3","2 Bedroom",700000),mk(L1,"A4","Studio",300000),
       mk(L2,"1","2 Bedroom",900000),mk(L2,"2","2 Bedroom",850000),mk(L2,"3","3 Bedroom",1200000,"maintenance")]);
@@ -800,10 +919,11 @@ async function loadSample(btn){btn=btn||{};btn.disabled=true;btn.textContent="Ad
     pay(t5,b1,5400000,-11,1,"Bank transfer","6 months upfront");pay(t5,b1,5400000,-5,2,"Bank transfer","6 months upfront");
     for(let o=-4;o<=-1;o++)pay(t6,b2,850000,o,4,"Tigo Pesa");
     const cost=(loc,unit,category,amount,off,d,note)=>W.push(["costs",{locationId:loc,unitId:unit||"",split:unit?"":"even",category,amount,date:ym(off,d),note,sample:true}]);
-    for(let o=-11;o<=0;o++){cost(L1,"","Security",150000,o,28,"Guard salary");cost(L1,"","Electricity",45000,o,15,"Common area lights");cost(L2,"","Water",60000,o,20,"DAWASA bill")}
+    const rcost=(loc,category,amount,d,note)=>W.push(["costs",{locationId:loc,unitId:"",split:"even",category,amount,date:ym(-11,d),note,repeat:"monthly",sample:true}]);
+    rcost(L1,"Security",150000,28,"Guard salary");rcost(L1,"Electricity",45000,15,"Common area lights");rcost(L2,"Water",60000,20,"DAWASA bill");
     cost(L1,a2,"Repairs & maintenance",85000,-1,12,"Replaced kitchen tap");cost(L1,"","Cleaning",120000,-6,10,"Tank cleaning");
     cost(L2,b3,"Repairs & maintenance",640000,0,3,"Repainting before new tenant");cost(L2,b1,"Repairs & maintenance",210000,-8,9,"Fixed water heater");
-    cost(L1,"","Land rent / property tax",380000,-3,30,"Annual property tax");
+    cost(L1,"","Land rent / property tax",380000,-11,20,"Property tax");
     for(let i=0;i<W.length;i+=8)await Promise.all(W.slice(i,i+8).map(([c,d])=>put(c,null,d)));
     toast("Sample data added");
     return true;
@@ -819,7 +939,7 @@ const TOUR={on:false,i:0,el:null};
 const STEPS=[
  {v:"overview",sel:".hero",t:"This month at a glance",p:"Net income is the rent you earned this month minus what you spent. Rent paid in advance is spread over the months it covers, so a 6-month payment counts a little in each month."},
  {v:"overview",sel:".overview-top .figures",t:"The key numbers",p:"Rent expected is what your current tenants owe for the month. Arrears is everything overdue. Occupancy shows how many apartments are let."},
- {v:"overview",sel:"#tAttn",t:"Needs attention",p:"Tenants who owe rent, leases ending in the next 60 days and empty apartments land here, each with a button to deal with it."},
+ {v:"overview",sel:"#tAttn",t:"Needs attention",p:"Late rent, rent due soon, property tax due within a month, leases ending soon and empty apartments land here. Late tenants get a WhatsApp button, and with alerts on you also get notifications."},
  {v:"overview",sel:"#tChart",t:"The last six months",p:"Teal bars are rent earned, gold bars are costs. Full reports shows the whole year."},
  {v:"properties",sel:".loc",t:"Properties and apartments",p:"Each card is one apartment. The stripe shows its state: green is paid up, red is owing, gold is under maintenance and a dashed card is empty. Tap a card to see its tenant, payments and costs."},
  {v:"tenants",sel:".list",t:"Tenants",p:"Anyone behind on rent is listed first. Tap a tenant for their contacts, lease and payment history. When someone leaves, mark them moved out and their history stays."},
@@ -876,35 +996,58 @@ function makeLocalDB(){
 
 /* ---------- online database (Neon) ---------- */
 function makeCloudDB(sb,uid){
-  const store={},loaded={},subs={};
-  const emit=c=>(subs[c]||[]).forEach(f=>f());
+  // Keeps a full copy of the data on this device. Changes save here first, then sync when there is a connection.
+  const KEY="nyumba-cache-"+uid;
+  let saved={};try{saved=JSON.parse(localStorage.getItem(KEY)||"{}")||{}}catch(e){saved={}}
+  const store=saved.store||{},outbox=saved.outbox||[],loaded={},subs={};
+  Object.keys(store).forEach(c=>loaded[c]=true);
+  try{localStorage.setItem("nyumba-last-uid",uid)}catch(e){}
+  let saveT=null;const persist=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify({store,outbox,at:Date.now()}))}catch(e){}},150)};
+  const emit=c=>{(subs[c]||[]).forEach(f=>f());persist()};
   const newId=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36);
+  const pendingKey=new Set();const refreshPending=()=>{pendingKey.clear();outbox.forEach(o=>o.id&&pendingKey.add(o.c+"/"+o.id))};refreshPending();
   async function load(c){const{data,error}=await sb.from("records").select("id,data").eq("collection",c);if(error)throw error;
-    store[c]={};data.forEach(r=>store[c][r.id]=r.data);loaded[c]=true;emit(c)}
-  const reloadAll=()=>Object.keys(loaded).forEach(c=>load(c).then(()=>setOnline(true),()=>setOnline(navigator.onLine?AUTH.online:false)));
+    const fresh={};data.forEach(r=>fresh[r.id]=r.data);
+    outbox.forEach(o=>{if(o.c!==c)return;if(o.op==="set")fresh[o.id]=o.data;else if(o.op==="del")delete fresh[o.id];else if(o.op==="clearSample")Object.keys(fresh).forEach(id=>{if(fresh[id]&&fresh[id].sample)delete fresh[id]})});
+    store[c]=fresh;loaded[c]=true;emit(c)}
+  const loadSafe=(c,err)=>load(c).then(()=>{setOnline(true);flush()},e=>{if(isConnErr(e))setOnline(false);if(!loaded[c]&&err)err(e)});
+  const reloadAll=()=>Object.keys(loaded).forEach(c=>loadSafe(c));
+  const isConnErr=e=>{const code=String(e&&e.code||"");return !/^\d{2}[0-9A-Z]{3}$/.test(code)};
+  let flushing=false;
+  async function flush(){if(flushing||!outbox.length)return;flushing=true;
+    try{while(outbox.length){const o=outbox[0];let r;
+      if(o.op==="set")r=await sb.from("records").upsert({owner:uid,id:o.id,collection:o.c,data:o.data},{onConflict:"owner,id"});
+      else if(o.op==="del")r=await sb.from("records").delete().eq("owner",uid).eq("id",o.id);
+      else if(o.op==="clearSample")r=await sb.from("records").delete().eq("owner",uid).eq("data->>sample","true");
+      if(r.error&&isConnErr(r.error)){setOnline(false);break}
+      outbox.shift();refreshPending();persist();setOnline(true)}}
+    catch(e){setOnline(false)}finally{flushing=false;syncChanged()}}
+  const queue=o=>{if(o.id){for(let i=outbox.length-1;i>=0;i--)if(outbox[i].c===o.c&&outbox[i].id===o.id)outbox.splice(i,1)}outbox.push(o);refreshPending();persist();syncChanged();flush()};
   // Other devices' changes arrive by checking again every minute while the page is open.
-  setInterval(()=>{if(document.visibilityState==="visible"&&navigator.onLine)reloadAll()},60000);
-  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")reloadAll()});
-  addEventListener("online",()=>{setOnline(true);reloadAll()});addEventListener("offline",()=>setOnline(false));
+  setInterval(()=>{if(document.visibilityState==="visible"&&navigator.onLine){flush();reloadAll()}},60000);
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){flush();reloadAll()}});
+  addEventListener("online",()=>{setOnline(true);flush();reloadAll()});addEventListener("offline",()=>setOnline(false));
+  setInterval(flush,30000);
   const docRef=(c,id)=>({id,
-    set:async d=>{const prev=store[c]&&store[c][id];(store[c]=store[c]||{})[id]=d;emit(c);
-      const{error}=await sb.from("records").upsert({owner:uid,id,collection:c,data:d},{onConflict:"owner,id"});
-      if(error){if(prev)store[c][id]=prev;else delete store[c][id];emit(c);throw error}},
-    delete:async()=>{const prev=store[c]&&store[c][id];if(prev){delete store[c][id];emit(c)}
-      const{error}=await sb.from("records").delete().eq("owner",uid).eq("id",id);
-      if(error){if(prev){store[c][id]=prev;emit(c)}throw error}},
-    onSnapshot:(next,err)=>{const f=()=>{if(loaded[c]){const d=store[c][id];next({id,exists:!!d,data:()=>d,metadata:{fromCache:false}})}};
-      (subs[c]=subs[c]||[]).push(f);load(c).catch(err);return()=>{}}});
+    set:async d=>{(store[c]=store[c]||{})[id]=d;loaded[c]=true;emit(c);queue({op:"set",c,id,data:d})},
+    delete:async()=>{if(store[c])delete store[c][id];emit(c);queue({op:"del",c,id})},
+    onSnapshot:(next,err)=>{const f=()=>{if(loaded[c]){const d=(store[c]||{})[id];next({id,exists:!!d,data:()=>d,metadata:{fromCache:false}})}};
+      (subs[c]=subs[c]||[]).push(f);if(loaded[c])setTimeout(f,0);loadSafe(c,err);return()=>{}}});
   return{
     collection:c=>({doc:id=>docRef(c,id||newId()),add:async d=>{const id=newId();await docRef(c,id).set(d);return{id}},
-      onSnapshot:(next,err)=>{const f=()=>{if(loaded[c])next({docs:Object.entries(store[c]).map(([id,d])=>({id,data:()=>d})),metadata:{fromCache:false}})};
-        (subs[c]=subs[c]||[]).push(f);load(c).catch(err);return()=>{}}}),
+      onSnapshot:(next,err)=>{const f=()=>{if(loaded[c])next({docs:Object.entries(store[c]||{}).map(([id,d])=>({id,data:()=>d})),metadata:{fromCache:false}})};
+        (subs[c]=subs[c]||[]).push(f);if(loaded[c])setTimeout(f,0);loadSafe(c,err);return()=>{}}}),
     doc:p=>{const[c,id]=p.split("/");return docRef(c,id)},
-    clearSample:async()=>{const{error}=await sb.from("records").delete().eq("owner",uid).eq("data->>sample","true");if(error)throw error;await Promise.all(Object.keys(loaded).map(load))},
-    importRows:async rows=>{for(let i=0;i<rows.length;i+=200){const{error}=await sb.from("records").upsert(rows.slice(i,i+200).map(r=>({owner:uid,...r})),{onConflict:"owner,id"});if(error)throw error}await Promise.all(Object.keys(loaded).map(load))}
+    clearSample:async()=>{Object.keys(store).forEach(c=>{Object.keys(store[c]).forEach(id=>{if(store[c][id]&&store[c][id].sample)delete store[c][id]});emit(c)});
+      outbox.splice(0,outbox.length,...outbox.filter(o=>!(o.op==="set"&&o.data&&o.data.sample)));queue({op:"clearSample"})},
+    importRows:async rows=>{rows.forEach(r=>{(store[r.collection]=store[r.collection]||{})[r.id]=r.data;outbox.push({op:"set",c:r.collection,id:r.id,data:r.data})});
+      refreshPending();Object.keys(store).forEach(emit);flush()},
+    pending:()=>outbox.length,flush,
+    forget:()=>{try{localStorage.removeItem(KEY);localStorage.removeItem("nyumba-last-uid")}catch(e){}}
   };
 }
-function setOnline(v){if(AUTH.online!==v){AUTH.online=v;if(S.ready)render()}}
+let syncT=null;function syncChanged(){clearTimeout(syncT);syncT=setTimeout(()=>{if(S.ready)render()},250)}
+function setOnline(v){if(v&&!navigator.onLine)v=false;if(AUTH.online!==v){AUTH.online=v;if(S.ready)render()}}
 
 /* data saved on this phone before sign-in existed */
 function localData(){try{return JSON.parse(localStorage.getItem("nyumba-data-v1")||"{}")||{}}catch(e){return{}}}
@@ -947,7 +1090,8 @@ document.addEventListener("submit",async e=>{if(e.target.id!=="authForm")return;
   }catch(x){fail("Couldn't reach the server. Check your connection and try again.")}
 });
 function sheetAccount(){openSheet("Account","Nyumba Dashboard",`<section class="panel"><dl class="kv"><dt>Sync</dt><dd>${AUTH.online?"Up to date":"Offline"}</dd></dl>
-  <p class="note">Open the site on any phone or computer and enter your password to see the same properties.</p></section>
+  <p class="note">Open the site on any phone or computer and enter your password to see the same properties. Each device keeps its own copy, so it works without internet and syncs when it's back.</p></section>
+  <section class="panel"><div class="spread"><h3>Alerts</h3>${alertsButton(true)}</div><p class="note" style="margin:0">${alertsText()}</p></section>
   <section class="panel"><h3>Change password</h3><form class="f" id="pwForm" novalidate>
     <div class="field"><label for="curPass">Current password</label><input id="curPass" type="password" autocomplete="current-password"></div>
     <div class="field"><label for="newPass">New password</label><input id="newPass" type="password" autocomplete="new-password"><span class="hint">At least 8 characters</span></div>
@@ -961,14 +1105,15 @@ document.addEventListener("submit",async e=>{if(e.target.id!=="pwForm")return;e.
   btn.disabled=true;try{const{error}=await SB.auth.getBetterAuthInstance().changePassword({currentPassword:cur,newPassword:a});if(error)throw error;closeSheet();toast("Password changed")}
   catch(x){btn.disabled=false;fail(/invalid|incorrect/i.test(x.message||"")?"Your current password isn't right.":"Couldn't change it. Try again.")}
 });
-async function signOut(b){b.disabled=true;try{await SB.auth.signOut()}catch(e){}location.reload()}
+async function signOut(b){if(db&&db.pending&&db.pending()){toast("Connect to the internet first so your latest changes can sync.");return}
+  b.disabled=true;try{await SB.auth.signOut()}catch(e){}try{db&&db.forget&&db.forget()}catch(e){}location.reload()}
 
 /* ---------- boot ---------- */
 function startData(){
   const timer=setTimeout(()=>{if(!S.ready){S.slow=true;render()}},10000);
   const seen=new Set();const fail=e=>{clearTimeout(timer);if(!S.ready){S.err="Your data couldn't be loaded ("+(e&&(e.code||e.message)||"error")+"). Reload the page to try again.";render()}};
   const done=k=>{seen.add(k);if(seen.size===COLS.length+1&&!S.ready){S.ready=true;clearTimeout(timer)}render()};
-  COLS.forEach(c=>db.collection(c).onSnapshot(snap=>{S[c]=snap.docs.map(d=>({id:d.id,...d.data()}));if(!snap.metadata.fromCache||S.ready)done(c);else render()},fail));
+  COLS.forEach(c=>db.collection(c).onSnapshot(snap=>{S[c]=snap.docs.map(d=>({id:d.id,...d.data()}));if(!snap.metadata.fromCache||S.ready)done(c);else render();scheduleChecks()},fail));
   db.doc("settings/main").onSnapshot(s=>{if(s.exists)S.settings={...S.settings,...s.data()};if(!s.metadata.fromCache||S.ready)done("settings");else render()},fail);
 }
 render();
@@ -985,11 +1130,15 @@ render();
   CLOUD=true;
   SB=window.neon.createClient(NEON_URL,{auth:{allowAnonymous:true}});
   AUTH.mode="checking";
+  addEventListener("online",async()=>{try{const r=await SB.auth.getSession();if(r&&!r.error&&!(r.data&&r.data.session)&&AUTH.state==="in"){AUTH.state="out";checkOwner()}}catch(e){}});
   SB.auth.onAuthStateChange((ev,session)=>{setTimeout(()=>{
     const u=session&&session.user;
-    if(u){if(!AUTH.uid){AUTH.uid=u.id;db=makeCloudDB(SB,u.id);SB.rpc("claim_imported_rows").then(()=>startData(),()=>startData())}else if(AUTH.uid!==u.id){location.reload();return}
+    if(u){if(!AUTH.uid){AUTH.uid=u.id;db=makeCloudDB(SB,u.id);SB.rpc("claim_imported_rows").then(()=>startData(),()=>startData())}else if(AUTH.uid!==u.id){location.reload();return}else if(db&&db.flush)db.flush();
       AUTH.state="in";AUTH.msg="";render()}
-    else{if(AUTH.uid){location.reload();return}AUTH.state="out";checkOwner()}
+    else{if(AUTH.uid&&AUTH.state==="in"&&!navigator.onLine)return;if(AUTH.uid&&AUTH.state!=="offline-copy"){location.reload();return}
+      let last=null;try{last=localStorage.getItem("nyumba-last-uid");if(last&&!localStorage.getItem("nyumba-cache-"+last))last=null}catch(e){}
+      if(!navigator.onLine&&last&&!AUTH.uid){AUTH.uid=last;db=makeCloudDB(SB,last);startData();AUTH.state="in";AUTH.online=false;render();return}
+      AUTH.state="out";checkOwner()}
   },0)});
 })();
 })();
