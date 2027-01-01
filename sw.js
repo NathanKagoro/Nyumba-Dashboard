@@ -1,7 +1,7 @@
 // Nyumba Dashboard service worker: lets the app install and open without a connection.
 // The page itself is fetched fresh when online, so updates show straight away.
 // Database and sign-in calls to Neon are never cached.
-const CACHE = "nyumba-v4";
+const CACHE = "nyumba-v5";
 const SHELL = ["./", "./index.html", "./app.html", "./neon-js-0.10.3.min.js", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
 
 self.addEventListener("install", e => {

@@ -204,3 +204,19 @@ grant execute on function public.active_account(), public.my_email(), public.is_
   public.my_account(), public.admin_requests(), public.admin_approve(uuid,jsonb), public.admin_invite(text,text,text,jsonb),
   public.admin_decline(uuid), public.admin_accounts(), public.admin_update_account(uuid,text,jsonb,text) to authenticated;
 -- invite_allows is only for the authhook function, which connects as the database owner.
+
+-- Phone sign-in (added 2027-01-01). Numbers are compared as 255XXXXXXXXX.
+create or replace function public.norm_phone(p text) returns text language sql immutable set search_path = '' as $$
+  select case when d = '' then null when d like '00%' then substr(d, 3) when d like '0%' then '255' || substr(d, 2)
+    when length(d) = 9 then '255' || d else d end
+  from (select regexp_replace(coalesce(p, ''), '[^0-9]', '', 'g') as d) x;
+$$;
+create unique index if not exists accounts_phone_idx on public.accounts (public.norm_phone(phone)) where public.norm_phone(phone) is not null;
+create or replace function public.login_email(p_phone text) returns text language sql stable security definer set search_path = '' as $$
+  select a.email from public.accounts a
+  where public.norm_phone(p_phone) is not null and length(public.norm_phone(p_phone)) >= 10
+    and public.norm_phone(a.phone) = public.norm_phone(p_phone) and a.status = 'active' limit 1;
+$$;
+grant execute on function public.login_email(text) to anonymous, authenticated;
+-- join_account copies the phone from the approved request; admin_update_account takes p_phone; my_account returns phone.
+update public.accounts set phone = '0758808876' where email = 'owner@nyumba-dashboard.app';

@@ -522,6 +522,10 @@ function render(){
   const ab=document.getElementById("acctBtn");if(ab){ab.hidden=!CLOUD||out;ab.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'}
   if(out){app.innerHTML=AUTH.state==="checking"?`<div class="state">Loading…</div>`:authView();return}
   applyFeatures();
+  if(CLOUD&&QS.get("invite")){document.body.classList.add("signed-out");app.innerHTML=`<div class="auth"><h1>This is an invite for a new account</h1>
+    <p>This device is signed in to ${ACCT.email&&!/@nyumba-dashboard\.app$/.test(ACCT.email)?esc(ACCT.email):"another account"}. Sign out first, then the invite opens so the new account can choose its password.</p>
+    <p class="note">Signing out is safe. That account's properties stay saved and come back when it signs in again.</p>
+    <div class="row"><button class="btn primary" data-act="signout">Sign out and open the invite</button><button class="btn" data-act="keep-account">Stay signed in</button></div></div>`;return}
   if(CLOUD&&!ACCT.loaded){app.innerHTML=`<div class="state">Opening your account…</div>`;return}
   if(CLOUD&&(!ACCT.exists||ACCT.status==="suspended")){document.body.classList.add("signed-out");app.innerHTML=blockedView();return}
   if(view==="reports"&&!feat("reports"))view="overview";
@@ -922,7 +926,8 @@ function sheetAdmNew(){openSheet("Invite someone","Skip the request form",`<form
 function sheetAdmAccount(uid){const a=(ADM.accounts||[]).find(x=>x.user_id===uid);if(!a)return;const me=a.user_id===AUTH.uid;
   openSheet(a.name||a.email,"Account",`<section class="panel"><dl class="kv"><dt>Email</dt><dd>${esc(a.email||"—")}</dd><dt>Phone</dt><dd>${esc(a.phone||"—")}</dd>
     <dt>Apartments</dt><dd>${a.units||0}</dd><dt>Current tenants</dt><dd>${a.tenants||0}</dd><dt>Joined</dt><dd>${fDate(String(a.created_at||"").slice(0,10))}</dd></dl></section>
-    <form class="f" id="admAcc" data-id="${a.user_id}"><div class="field"><label for="aa_status">Status</label><select id="aa_status" ${me?"disabled":""}><option value="active" ${a.status==="active"?"selected":""}>Active</option><option value="suspended" ${a.status==="suspended"?"selected":""}>Paused (can't open the app, data is kept)</option></select></div>
+    <form class="f" id="admAcc" data-id="${a.user_id}"><div class="field"><label for="aa_phone">Phone number (can sign in with it)</label><input id="aa_phone" type="tel" value="${esc(a.phone||"")}" placeholder="e.g. 0758 000 000"></div>
+    <div class="field"><label for="aa_status">Status</label><select id="aa_status" ${me?"disabled":""}><option value="active" ${a.status==="active"?"selected":""}>Active</option><option value="suspended" ${a.status==="suspended"?"selected":""}>Paused (can't open the app, data is kept)</option></select></div>
     ${featureFields(a.features)}<div class="field"><label for="aa_note">Private note</label><textarea id="aa_note" placeholder="e.g. Paid to March">${esc(a.note||"")}</textarea></div>
     <div class="err" hidden></div><div class="form-actions"><button type="button" class="btn" data-close="1">Cancel</button><button type="submit" class="btn primary">Save</button></div></form>`)}
 document.addEventListener("submit",async e=>{const f=e.target;if(!["admApprove","admNew","admAcc"].includes(f.id))return;e.preventDefault();
@@ -931,7 +936,7 @@ document.addEventListener("submit",async e=>{const f=e.target;if(!["admApprove",
   try{if(f.id==="admApprove"){const{data,error}=await SB.rpc("admin_approve",{p_id:f.dataset.id,p_features:readFeatures(f)});if(error)throw error;await admLoad();sheetAdmInvite(data)}
     else if(f.id==="admNew"){const name=f.querySelector("#an_name").value.trim(),email=f.querySelector("#an_email").value.trim();if(!name||!email)return fail("Enter a name and email.");
       const{data,error}=await SB.rpc("admin_invite",{p_name:name,p_email:email,p_phone:f.querySelector("#an_phone").value,p_features:readFeatures(f)});if(error)throw error;await admLoad();sheetAdmInvite(data)}
-    else{const{error}=await SB.rpc("admin_update_account",{p_user_id:f.dataset.id,p_status:f.querySelector("#aa_status").value,p_features:readFeatures(f),p_note:f.querySelector("#aa_note").value});if(error)throw error;
+    else{const{error}=await SB.rpc("admin_update_account",{p_user_id:f.dataset.id,p_status:f.querySelector("#aa_status").value,p_features:readFeatures(f),p_note:f.querySelector("#aa_note").value,p_phone:f.querySelector("#aa_phone").value});if(error)throw error;
       await admLoad();closeSheet();toast("Account updated")}}
   catch(x){fail(x&&x.message&&!/fetch/i.test(x.message)?x.message:"Couldn't save. Check your connection and try again.")}});
 async function admDecline(b){const id=b.dataset.id;if(b.dataset.sure!=="1"){b.dataset.sure="1";b.textContent="Tap again to confirm";return}
@@ -985,6 +990,7 @@ document.addEventListener("click",async e=>{
     case"tax-pay":{const l=byId("locations",id);if(l)sheetCost(null,{target:"L:"+l.id,category:TAX_CAT,amount:l.taxAmount||"",note:"Property tax "+String(b.dataset.d||"").slice(0,4)});break}
     case"adm-refresh":admLoad();render();break;case"adm-new":sheetAdmNew();break;case"adm-req":sheetAdmRequest(id);break;case"adm-acc":sheetAdmAccount(id);break;case"adm-decline":admDecline(b);break;
     case"adm-copy":{const t=document.getElementById("invMsg");const done=()=>toast("Copied");try{navigator.clipboard.writeText(t.value).then(done,()=>{t.select();document.execCommand("copy");done()})}catch(e){t.select();document.execCommand("copy");done()}break}
+    case"keep-account":QS.delete("invite");clearQuery();render();break;
     case"account":sheetAccount();break;case"signout":signOut(b);break;case"auth-mode":AUTH.mode=b.dataset.m;AUTH.msg="";if(AUTH.mode==="signin")clearQuery();render();break;case"migrate":migrateLocal(b);break;
     case"quick":sheetQuick();break;case"tour":startTour();break;case"tour-next":tourGo(1);break;case"tour-back":tourGo(-1);break;case"tour-end":endTour();break;case"add-property":sheetLocation();break;case"go-reports":setView("reports");break;
     case"mtab":moneyTab=b.dataset.t;render();break;case"year":reportYear=+b.dataset.y;render();break;
@@ -1201,21 +1207,22 @@ function authView(){const m=AUTH.mode;
       <div class="field"><label for="authPass">Password</label><input id="authPass" type="password" autocomplete="new-password"><span class="hint">At least 8 characters</span></div>
       <div class="field"><label for="authPass2">Type it again</label><input id="authPass2" type="password" autocomplete="new-password"></div>${msg}
       <button type="submit" class="btn primary">Create my account</button></form></div>`}
-  if(m==="forgot")return `<div class="auth"><h1>Reset your password</h1><p>Enter your email and we'll send you a link to choose a new password.</p>
-    <form class="card f" id="authForm" novalidate><div class="field"><label for="authEmail">Email</label><input id="authEmail" type="email" inputmode="email" autocomplete="email" value="${esc(AUTH.email||"")}"></div>${msg}
+  if(m==="forgot")return `<div class="auth"><h1>Reset your password</h1><p>Enter your email or phone number and we'll email you a link to choose a new password.</p>
+    <form class="card f" id="authForm" novalidate><div class="field"><label for="authEmail">Email or phone number</label><input id="authEmail" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" value="${esc(AUTH.email||"")}"></div>${msg}
     <button type="submit" class="btn primary">Send reset link</button></form><div><button class="btn link" data-act="auth-mode" data-m="signin">Back to sign in</button></div></div>`;
   if(m==="reset")return `<div class="auth"><h1>Choose a new password</h1>
     <form class="card f" id="authForm" novalidate><div class="field"><label for="authPass">New password</label><input id="authPass" type="password" autocomplete="new-password"><span class="hint">At least 8 characters</span></div>
     <div class="field"><label for="authPass2">Type it again</label><input id="authPass2" type="password" autocomplete="new-password"></div>${msg}
     <button type="submit" class="btn primary">Save password</button></form></div>`;
   return `<div class="auth"><h1>Sign in</h1><p>Sign in to see your properties, tenants and rent.</p>
-    <form class="card f" id="authForm" novalidate><div class="field"><label for="authEmail">Email</label><input id="authEmail" type="email" inputmode="email" autocomplete="username" value="${esc(AUTH.email||"")}"></div>
+    <form class="card f" id="authForm" novalidate><div class="field"><label for="authEmail">Email or phone number</label><input id="authEmail" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" value="${esc(AUTH.email||"")}"></div>
     <div class="field"><label for="authPass">Password</label><input id="authPass" type="password" autocomplete="current-password"></div>${msg}
     <button type="submit" class="btn primary">Sign in</button></form>
     <div class="spread"><button class="btn link" data-act="auth-mode" data-m="forgot">Forgot password?</button><a class="btn link" href="./">Don't have an account?</a></div></div>`}
 document.addEventListener("submit",async e=>{if(e.target.id!=="authForm")return;e.preventDefault();
   const f=e.target,btn=f.querySelector('[type="submit"]'),m=AUTH.mode,g=id=>(f.querySelector("#"+id)||{}).value||"";
-  const pass=g("authPass"),pass2=g("authPass2"),email=loginEmail(g("authEmail"));if(g("authEmail"))AUTH.email=g("authEmail").trim();
+  const pass=g("authPass"),pass2=g("authPass2");let email=loginEmail(g("authEmail"));if(g("authEmail"))AUTH.email=g("authEmail").trim();
+  const asPhone=/^\+?[\d\s()-]{9,}$/.test(String(g("authEmail")).trim());
   const fail=t=>{AUTH.msg="!"+t;render()};
   if((m==="signin"||m==="forgot")&&!email)return fail("Enter your email.");
   if(m!=="forgot"&&!pass)return fail("Enter a password.");
@@ -1223,9 +1230,12 @@ document.addEventListener("submit",async e=>{if(e.target.id!=="authForm")return;
   if((m==="invite"||m==="reset")&&pass!==pass2)return fail("The two passwords don't match.");
   btn.disabled=true;btn.textContent="Please wait…";
   try{const BA=SB.auth.getBetterAuthInstance();
+    if(asPhone&&(m==="signin"||m==="forgot")){const{data,error}=await SB.rpc("login_email",{p_phone:g("authEmail")});if(error)throw error;
+      if(!data)return fail(m==="signin"?"No account uses that phone number. Check it, or sign in with your email.":"No account uses that phone number. Try your email instead.");email=data}
     if(m==="signin"){const{error}=await SB.auth.signInWithPassword({email,password:pass});
       if(error)return fail(/invalid|credential|password/i.test(error.message)?"That email and password don't match.":/rate|many/i.test(error.message)?"Too many tries. Wait a few minutes and try again.":error.message)}
-    else if(m==="forgot"){const r=await BA.requestPasswordReset({email,redirectTo:APP_LINK});if(r&&r.error&&!/not found|no user/i.test(r.error.message||""))return fail("Couldn't send the link. Try again.");
+    else if(m==="forgot"){if(/@nyumba-dashboard\.app$/.test(email))return fail("This account has no email inbox, so its password can't be reset by email. Ask your administrator to reset it.");
+      const r=await BA.requestPasswordReset({email,redirectTo:APP_LINK});if(r&&r.error&&!/not found|no user/i.test(r.error.message||""))return fail("Couldn't send the link. Try again.");
       AUTH.mode="signin";AUTH.msg="If that email has an account, a reset link is on its way. Check your inbox and spam folder.";render()}
     else if(m==="reset"){const r=await BA.resetPassword({newPassword:pass,token:QS.get("token")});
       if(r&&r.error)return fail(/token/i.test(r.error.message||"")?"That reset link has expired. Ask for a new one.":"Couldn't save the password. Try again.");
@@ -1237,7 +1247,7 @@ document.addEventListener("submit",async e=>{if(e.target.id!=="authForm")return;
       const s2=await SB.auth.getSession();if(!(s2&&s2.data&&s2.data.session))await SB.auth.signInWithPassword({email:iv.email,password:pass})}
   }catch(x){fail("Couldn't reach the server. Check your connection and try again.")}
 });
-function sheetAccount(){openSheet("Account","Nyumba Dashboard",`<section class="panel"><dl class="kv">${ACCT.email&&!/@nyumba-dashboard\.app$/.test(ACCT.email)?`<dt>Signed in as</dt><dd>${esc(ACCT.email)}</dd>`:""}<dt>Sync</dt><dd>${AUTH.online?"Up to date":"Offline"}</dd></dl>
+function sheetAccount(){openSheet("Account","Nyumba Dashboard",`<section class="panel"><dl class="kv">${ACCT.email&&!/@nyumba-dashboard\.app$/.test(ACCT.email)?`<dt>Signed in as</dt><dd>${esc(ACCT.email)}</dd>`:""}${ACCT.phone?`<dt>Phone</dt><dd>${esc(ACCT.phone)}</dd>`:""}<dt>Sync</dt><dd>${AUTH.online?"Up to date":"Offline"}</dd></dl>
   <p class="note">Open the site on any phone or computer and enter your password to see the same properties. Each device keeps its own copy, so it works without internet and syncs when it's back.</p></section>
   <section class="panel"><div class="spread"><h3>Alerts</h3>${alertsButton(true)}</div><p class="note" style="margin:0">${alertsText()}</p></section>
   <section class="panel"><h3>Change password</h3><form class="f" id="pwForm" novalidate>
