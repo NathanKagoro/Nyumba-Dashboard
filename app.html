@@ -1179,7 +1179,8 @@ function clearQuery(){try{history.replaceState(null,"",location.pathname+locatio
 function applyFeatures(){const r=document.querySelector('#tabs [data-v="reports"]'),ad=document.querySelector('#tabs [data-v="admin"]');
   if(r)r.hidden=!feat("reports");if(ad)ad.hidden=!(CLOUD&&ACCT.admin)}
 async function loadAccount(){const key="nyumba-acct-"+AUTH.uid;
-  try{await SB.rpc("join_account");const{data,error}=await SB.rpc("my_account");if(error)throw error;
+  const slow=p=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(new Error("timeout")),12000))]);
+  try{await slow(SB.rpc("join_account"));const{data,error}=await slow(SB.rpc("my_account"));if(error)throw error;
     Object.assign(ACCT,data||{},{loaded:true});try{localStorage.setItem(key,JSON.stringify(data))}catch(e){}}
   catch(e){let c=null;try{c=JSON.parse(localStorage.getItem(key)||"null")}catch(_){}
     Object.assign(ACCT,c||{exists:true,status:"active"},{loaded:true})}
@@ -1232,8 +1233,9 @@ document.addEventListener("submit",async e=>{if(e.target.id!=="authForm")return;
   try{const BA=SB.auth.getBetterAuthInstance();
     if(asPhone&&(m==="signin"||m==="forgot")){const{data,error}=await SB.rpc("login_email",{p_phone:g("authEmail")});if(error)throw error;
       if(!data)return fail(m==="signin"?"No account uses that phone number. Check it, or sign in with your email.":"No account uses that phone number. Try your email instead.");email=data}
-    if(m==="signin"){const{error}=await SB.auth.signInWithPassword({email,password:pass});
-      if(error)return fail(/invalid|credential|password/i.test(error.message)?"That email and password don't match.":/rate|many/i.test(error.message)?"Too many tries. Wait a few minutes and try again.":error.message)}
+    if(m==="signin"){const{data,error}=await SB.auth.signInWithPassword({email,password:pass});
+      if(error)return fail(/invalid|credential|password/i.test(error.message)?"That email and password don't match.":/rate|many/i.test(error.message)?"Too many tries. Wait a few minutes and try again.":error.message);
+      await signedIn(data&&data.session)}
     else if(m==="forgot"){if(/@nyumba-dashboard\.app$/.test(email))return fail("This account has no email inbox, so its password can't be reset by email. Ask your administrator to reset it.");
       const r=await BA.requestPasswordReset({email,redirectTo:APP_LINK});if(r&&r.error&&!/not found|no user/i.test(r.error.message||""))return fail("Couldn't send the link. Try again.");
       AUTH.mode="signin";AUTH.msg="If that email has an account, a reset link is on its way. Check your inbox and spam folder.";render()}
@@ -1244,7 +1246,8 @@ document.addEventListener("submit",async e=>{if(e.target.id!=="authForm")return;
       if(error){if(/exist|already/i.test(error.message)){AUTH.mode="signin";AUTH.email=iv.email;AUTH.msg="!You already have an account. Sign in with your password.";clearQuery();render();return}
         return fail(/invit/i.test(error.message)?"This invite is no longer valid. Ask us for a new link.":error.message||"Couldn't create your account. Try again.")}
       clearQuery();QS.delete("invite");
-      const s2=await SB.auth.getSession();if(!(s2&&s2.data&&s2.data.session))await SB.auth.signInWithPassword({email:iv.email,password:pass})}
+      let s2=await SB.auth.getSession();if(!(s2&&s2.data&&s2.data.session&&s2.data.session.user))s2=await SB.auth.signInWithPassword({email:iv.email,password:pass});
+      await signedIn(s2&&s2.data&&s2.data.session)}
   }catch(x){fail("Couldn't reach the server. Check your connection and try again.")}
 });
 function sheetAccount(){openSheet("Account","Nyumba Dashboard",`<section class="panel"><dl class="kv">${ACCT.email&&!/@nyumba-dashboard\.app$/.test(ACCT.email)?`<dt>Signed in as</dt><dd>${esc(ACCT.email)}</dd>`:""}${ACCT.phone?`<dt>Phone</dt><dd>${esc(ACCT.phone)}</dd>`:""}<dt>Sync</dt><dd>${AUTH.online?"Up to date":"Offline"}</dd></dl>
@@ -1289,16 +1292,22 @@ render();
   SB=window.neon.createClient(NEON_URL,{auth:{allowAnonymous:true}});
   AUTH.mode="checking";
   addEventListener("online",async()=>{try{const r=await SB.auth.getSession();if(r&&!r.error&&!(r.data&&r.data.session)&&AUTH.state==="in"){AUTH.state="out";prepareSignedOut()}}catch(e){}});
-  SB.auth.onAuthStateChange((ev,session)=>{setTimeout(()=>{
+  SB.auth.onAuthStateChange((ev,session)=>{setTimeout(()=>onSession(session),0)});
+})();
+async function signedIn(session){
+  if(!(session&&session.user)){try{const r=await SB.auth.getSession();session=r&&r.data&&r.data.session}catch(e){}}
+  if(session&&session.user){onSession(session);return}
+  location.reload()}
+function onSession(session){
     const u=session&&session.user;
+    if(u&&u.isAnonymous)return onSession(null);
     if(u){if(!AUTH.uid){AUTH.uid=u.id;db=makeCloudDB(SB,u.id);loadAccount().then(()=>{if(ACCT.exists&&ACCT.status!=="suspended")startData();render()})}else if(AUTH.uid!==u.id){location.reload();return}else if(db&&db.flush)db.flush();
       AUTH.state="in";AUTH.msg="";render()}
     else{if(AUTH.uid&&AUTH.state==="in"&&!navigator.onLine)return;if(AUTH.uid&&AUTH.state!=="offline-copy"){location.reload();return}
       let last=null;try{last=localStorage.getItem("nyumba-last-uid");if(last&&!localStorage.getItem("nyumba-cache-"+last))last=null}catch(e){}
       if(!navigator.onLine&&last&&!AUTH.uid){AUTH.uid=last;AUTH.state="in";AUTH.online=false;db=makeCloudDB(SB,last);loadAccount().then(()=>{if(ACCT.exists&&ACCT.status!=="suspended")startData();render()});return}
-      AUTH.state="out";prepareSignedOut()}
-  },0)});
-})();
+      if(AUTH.state!=="out"||AUTH.mode==="checking"){AUTH.state="out";prepareSignedOut()}}
+}
 })();
 </script>
 
