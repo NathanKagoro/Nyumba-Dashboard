@@ -1,8 +1,8 @@
 // Nyumba Dashboard service worker: lets the app install and open without a connection.
 // The page itself is fetched fresh when online, so updates show straight away.
 // Database and sign-in calls to Neon are never cached.
-const CACHE = "nyumba-v3";
-const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
+const CACHE = "nyumba-v4";
+const SHELL = ["./", "./index.html", "./app.html", "./neon-js-0.10.3.min.js", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -15,9 +15,12 @@ self.addEventListener("fetch", e => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.hostname.endsWith("neon.tech") || url.hostname.endsWith("supabase.co")) return;
-  if (req.mode === "navigate" || (url.origin === location.origin && url.pathname.endsWith("/index.html"))) {
-    e.respondWith(fetch(req).then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put("./index.html", copy)); return res; })
-      .catch(() => caches.match("./index.html")));
+  // Pages (the front page and the app): fresh when online, the saved copy when offline.
+  // Offline, the front page sends an installed app straight on to app.html.
+  if (req.mode === "navigate" || (url.origin === location.origin && /\.html$/.test(url.pathname))) {
+    const page = /app\.html$/.test(url.pathname) ? "./app.html" : "./index.html";
+    e.respondWith(fetch(req).then(res => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(page, copy)); } return res; })
+      .catch(() => caches.match(page).then(hit => hit || caches.match("./app.html"))));
     return;
   }
   // Icons, the Neon library and fonts: use the saved copy, fetch it once if missing.
