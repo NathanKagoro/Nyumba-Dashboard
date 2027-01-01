@@ -357,9 +357,14 @@ function toast(t){const el=document.getElementById("toast");el.textContent=t;el.
 
 /* ---------- money logic ---------- */
 function tenantCalc(t){
-  const s=mIdx(t.start), c=curM(), e=t.end?mIdx(t.end):null, rent=num(t.rent);
+  const s=mIdx(t.start), c=curM(), rent=num(t.rent);
+  // Rent keeps running after the lease end date until the tenant is marked as moved out.
+  const e=t.active===false&&t.end?mIdx(t.end):null;
+  // This month's rent is only due once the tenant's rent day (the day of the month their lease started) has come.
+  const sd=Number(String(t.start||"").slice(8,10))||1,now=new Date(),lastDay=new Date(now.getFullYear(),now.getMonth()+1,0).getDate();
+  const cDue=now.getDate()>=Math.min(sd,lastDay)?c:c-1;
   const paid=S.payments.filter(p=>p.tenantId===t.id).reduce((a,p)=>a+num(p.amount),0);
-  const lastDue = t.active===false ? (e??c) : Math.min(c, e??c);
+  const lastDue = t.active===false ? (e??c) : cDue;
   const monthsDue = s==null||s>lastDue?0:(lastDue-s+1);
   const due=monthsDue*rent, balance=due-paid;
   const paidMonths=rent>0?Math.floor(paid/rent+1e-9):0;
@@ -370,12 +375,14 @@ function earnedInMonth(t,m,calc){
   const k=calc||tenantCalc(t);if(k.s==null||m<k.s)return 0;if(k.e!=null&&m>k.e)return 0;
   const i=m-k.s;return Math.max(0,Math.min(k.rent,k.paid-i*k.rent));
 }
+function paidToDate(t,k){if(k.paidThrough==null)return"";const sd=Number(String(t.start||"").slice(8,10))||1,m=k.paidThrough+1,y=Math.floor(m/12),mo=m%12;
+  const last=new Date(y,mo+1,0).getDate(),d=new Date(y,mo,Math.min(sd,last));d.setDate(d.getDate()-1);return fDate(d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"))}
 function activeTenant(unitId){return S.tenants.find(t=>t.unitId===unitId&&t.active!==false)}
 function unitState(u){
   if(u.status==="maintenance")return{key:"maint",label:"Maintenance",cls:"warn"};
   const t=activeTenant(u.id);if(!t)return{key:"vacant",label:"Vacant",cls:"idle"};
   const k=tenantCalc(t);if(k.balance>0.5)return{key:"bad",label:"Owes "+money(k.balance,t.currency),cls:"bad",t,k};
-  return{key:"ok",label:k.paidThrough!=null?"Paid to "+mLabel(k.paidThrough):"Up to date",cls:"ok",t,k};
+  return{key:"ok",label:k.paidThrough!=null?"Paid to "+paidToDate(t,k):"Up to date",cls:"ok",t,k};
 }
 function monthTotals(m){
   let expected=0,earned=0,cash=0,costs=0,wht=0;
@@ -610,7 +617,7 @@ function vTenants(){
   const row=t=>{const k=tenantCalc(t);const u=byId("units",t.unitId);const gone=t.active===false;
     const st=gone?'<span class="pill idle">Moved out</span>':k.balance>0.5?`<span class="pill bad">Owes ${money(k.balance)}</span>`:k.balance<-0.5?`<span class="pill ok">Ahead</span>`:`<span class="pill ok">Up to date</span>`;
     return `<button class="li" data-act="tenant" data-id="${t.id}"><span class="av ${gone?"idle":k.balance>0.5?"out":""}">${esc(ini(t.name))}</span>
-      <span class="main"><b>${esc(t.name)}</b><span>${esc(unitName(u))} · ${gone?"left "+fDate(t.end):k.paidThrough!=null?"paid to "+mLabel(k.paidThrough):"nothing paid yet"}</span></span>
+      <span class="main"><b>${esc(t.name)}</b><span>${esc(unitName(u))} · ${gone?"left "+fDate(t.end):k.paidThrough!=null?"paid to "+paidToDate(t,k):"nothing paid yet"}</span></span>
       <span class="end"><span class="amt">${money(num(t.rent),0,{short:1})}</span>${st}</span></button>`};
   const owing=act.filter(t=>tenantCalc(t).balance>0.5).sort((a,b)=>tenantCalc(b).balance-tenantCalc(a).balance), ok=act.filter(t=>tenantCalc(t).balance<=0.5);
   return `<div class="spread"><div><div class="eyebrow">${act.length} current · ${past.length} past</div><h1>Tenants</h1></div><button class="btn primary desk" data-act="add-tenant">Add tenant</button></div>
@@ -845,7 +852,7 @@ function sheetUnitDetail(id){const u=byId("units",id);if(!u)return;const st=unit
   openSheet(u.label,(locOf(u)?.name||"")+" · "+(u.type||""),`
     <div class="row"><span class="pill ${st.cls}">${esc(st.label)}</span><span class="muted">Asking ${money(num(u.rent),u.currency)}/month</span></div>
     <section class="panel"><div class="spread"><h3>Current tenant</h3>${t?`<button class="btn small" data-act="tenant" data-id="${t.id}">Open</button>`:""}</div>
-      ${t?`<dl class="kv"><dt>Name</dt><dd>${esc(t.name)}</dd><dt>Phone</dt><dd>${esc(t.phone||"—")}</dd><dt>Rent</dt><dd class="num">${money(num(t.rent),t.currency)}/mo</dd><dt>Lease</dt><dd>${fDate(t.start)} – ${t.end?fDate(t.end):"open"}</dd><dt>Paid to</dt><dd>${st.k.paidThrough!=null?mLabel(st.k.paidThrough):"Nothing paid yet"}</dd></dl>
+      ${t?`<dl class="kv"><dt>Name</dt><dd>${esc(t.name)}</dd><dt>Phone</dt><dd>${esc(t.phone||"—")}</dd><dt>Rent</dt><dd class="num">${money(num(t.rent),t.currency)}/mo</dd><dt>Lease</dt><dd>${fDate(t.start)} – ${t.end?fDate(t.end):"open"}</dd><dt>Paid to</dt><dd>${st.k.paidThrough!=null?paidToDate(st.t,st.k):"Nothing paid yet"}</dd></dl>
       <div class="row"><button class="btn primary small" data-act="pay" data-id="${t.id}">Record payment</button></div>`
       :`<p class="muted" style="margin:0">No one is living here.</p><div><button class="btn primary small" data-act="add-tenant" data-unit="${u.id}">Add tenant</button></div>`}</section>
     <section class="panel"><h3>Recent payments</h3>${pays.length?`<div class="timeline">${pays.map(p=>`<div class="tl"><span>${fDate(p.date)} · ${esc(byId("tenants",p.tenantId)?.name||"")}</span><span class="num">${money(num(p.amount),p.currency||"TZS")}</span></div>`).join("")}</div>`:`<p class="muted" style="margin:0">None yet.</p>`}</section>
@@ -857,7 +864,7 @@ function sheetUnitDetail(id){const u=byId("units",id);if(!u)return;const st=unit
 function sheetTenantDetail(id){const t=byId("tenants",id);if(!t)return;const k=tenantCalc(t);const u=byId("units",t.unitId);
   const pays=S.payments.filter(p=>p.tenantId===id).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
   openSheet(t.name,unitName(u),`
-    <div class="row">${t.active===false?'<span class="pill idle">Moved out</span>':k.balance>0.5?`<span class="pill bad">Owes ${money(k.balance,t.currency)}</span>`:`<span class="pill ok">Up to date</span>`}<span class="muted">${k.paidThrough!=null?"Paid to "+mLabel(k.paidThrough):"Nothing paid yet"}</span></div>
+    <div class="row">${t.active===false?'<span class="pill idle">Moved out</span>':k.balance>0.5?`<span class="pill bad">Owes ${money(k.balance,t.currency)}</span>`:`<span class="pill ok">Up to date</span>`}<span class="muted">${k.paidThrough!=null?"Paid to "+paidToDate(t,k):"Nothing paid yet"}</span></div>
     <section class="panel"><dl class="kv">
       <dt>Phone</dt><dd>${esc(t.phone||"—")}</dd><dt>Email</dt><dd>${esc(t.email||"—")}</dd><dt>ID number</dt><dd>${esc(t.idNo||"—")}</dd><dt>Occupation</dt><dd>${esc(t.occupation||"—")}</dd>
       <dt>Emergency</dt><dd>${esc(t.emergencyName||"—")}${t.emergencyPhone?" · "+esc(t.emergencyPhone):""}</dd>
